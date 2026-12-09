@@ -1,7 +1,7 @@
 """Юнит-тесты строгой проверки утечек, языка и формата (app/guard.py)."""
 
-from app.guard import (Answer, lang_problem, leak_problem, leak_reason, parse_json, parse_number,
-                       problems, scrub, student_right)
+from app.guard import (Answer, lang_problem, leak_problem, leak_reason, parse, parse_json, parse_lines,
+                       parse_number, problems, scrub, student_right)
 
 
 def leaks(text, correct, task=""):
@@ -145,3 +145,33 @@ def test_scrub_keeps_everything_when_student_right():
     assert scrub(REPEATS_VALUE, RIGHT_ROW) is REPEATS_VALUE          # верность определяется по записи
     out = scrub(REPEATS_VALUE, WRONG_ROW)
     assert leak_reason(out.text(), "7/12", WRONG_ROW["task"]) is None
+
+
+# ---- формат «строка на поле» (ANSWER_FORMAT=lines)
+def test_parse_lines_by_position():
+    for hints in (["а", "б"], ["а", "б", "в"], ["а", "б", "в", "г"]):
+        got = parse_lines("\n".join(["Диагноз.", *hints, "Вопрос?"]))
+        assert (got.diagnosis, got.hint_steps, got.check_question) == ("Диагноз.", hints, "Вопрос?")
+
+
+def test_parse_lines_tolerates_blank_lines_spaces_and_crlf():
+    got = parse_lines("\n  Диагноз.  \r\n\r\nШаг один\r\n Шаг два\n\nВопрос без знака \n\n")
+    assert got.to_dict() == {"diagnosis": "Диагноз.", "hint_steps": ["Шаг один", "Шаг два"],
+                             "check_question": "Вопрос без знака"}
+
+
+def test_parse_lines_wrong_line_count():
+    assert parse_lines("") is None
+    assert parse_lines("Диагноз.\nШаг\nВопрос?") is None                      # три строки
+    assert parse_lines("Диагноз.\nШаг\nШаг\nВопрос?") is None                 # два одинаковых шага
+    many = parse_lines("\n".join(["Диагноз.", "1", "2", "3", "4", "5", "6", "Вопрос?"]))
+    assert many.hint_steps == ["1", "2", "3", "4"] and many.check_question == "Вопрос?"
+
+
+def test_parse_dispatches_by_format():
+    lines = "Диагноз.\nШаг один\nШаг два\nВопрос?"
+    js = '{"diagnosis": "Диагноз.", "hint_steps": ["Шаг один", "Шаг два"], "check_question": "Вопрос?"}'
+    assert parse(js).to_dict() == parse(lines, "lines").to_dict()
+    assert parse(js, "lines").to_dict() == parse(js).to_dict()   # старая модель под флагом lines
+    assert parse(lines) is None and parse(lines, "json") is None    # под флагом json — только JSON
+    assert parse('{"diagnosis": "обрыв', "lines") is None

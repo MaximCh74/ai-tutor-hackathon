@@ -277,6 +277,37 @@ def parse_json(raw: str) -> Answer | None:
     return Answer(diag.strip(), uniq[:4], check.strip())
 
 
+def parse_lines(raw: str) -> Answer | None:
+    """Разбор формата «строка на поле»: первая строка — диагноз, последняя — вопрос, между — шаги.
+
+    Диагноз и вопрос ровно по одному, поэтому разбиение единственное. Меньше четырёх строк
+    (или меньше двух разных шагов) — формат не выдержан. Лишние шаги сверх четырёх отбрасываются.
+    """
+    lines = [ln.strip() for ln in re.split(r"[\r\n\u2028\u2029\u0085]+", raw) if ln.strip()]
+    if len(lines) < 4:
+        return None
+    seen, uniq = set(), []
+    for h in lines[1:-1]:  # без повторов, как в parse_json
+        if h.lower() not in seen:
+            uniq.append(h)
+            seen.add(h.lower())
+    if len(uniq) < 2:
+        return None
+    return Answer(lines[0], uniq[:4], lines[-1])
+
+
+def parse(raw: str, fmt: str = "json") -> Answer | None:
+    """Разбор ответа модели по формату ANSWER_FORMAT.
+
+    json  — только JSON, как раньше.
+    lines — «строка на поле»; если ответ начинается с «{», это JSON (старая модель под новым
+            флагом тоже работает).
+    """
+    if fmt == "lines" and not raw.lstrip().startswith("{"):
+        return parse_lines(raw)
+    return parse_json(raw)
+
+
 # ---------------------------------------------------------------- безопасные шаблоны
 
 FALLBACK = {
@@ -345,7 +376,10 @@ def scrub(ans: Answer, row: dict, right: bool | None = None) -> Answer:
 
 
 def problems(ans: Answer | None, row: dict) -> list[str]:
-    """Список проблем ответа: формат, язык, утечка (утечка — только если ученик ошибся)."""
+    """Список проблем ответа: формат, язык, утечка (утечка — только если ученик ошибся).
+
+    «json» — ответ не разобран (в формате lines — не то число строк или обрыв по лимиту).
+    """
     if ans is None:
         return ["json"]
     out = []

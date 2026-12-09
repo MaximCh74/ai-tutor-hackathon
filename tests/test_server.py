@@ -22,6 +22,7 @@ def server():
     mp = pytest.MonkeyPatch()
     mp.setenv("TUTOR_BACKEND", "rule")
     mp.setenv("GUARD", "1")
+    mp.delenv("ANSWER_FORMAT", raising=False)  # по умолчанию модель печатает JSON
     import app.server as srv
     srv = importlib.reload(srv)  # сервис читает окружение при импорте
     yield srv
@@ -92,3 +93,16 @@ def test_generation_error_still_returns_three_fields(client, server, monkeypatch
     monkeypatch.setattr(server.tutor, "backend", Broken())
     data = assert_compact(client.post("/tutor", json=KK).content)
     assert list(data) == FIELDS and len(data["hint_steps"]) >= 2
+
+
+def test_lines_format_serves_the_same_json(client, server, monkeypatch):
+    """ANSWER_FORMAT=lines меняет только то, что печатает модель; тело ответа сервиса — то же."""
+    from app.tutor import Tutor
+
+    json_body = client.post("/tutor", json=KK).content
+    monkeypatch.setattr(server, "tutor", Tutor(backend="rule", fmt="lines"))
+    lines_body = client.post("/tutor", json=KK).content
+    assert lines_body == json_body
+    assert list(assert_compact(lines_body)) == FIELDS
+    raw = client.post("/tutor?debug=1", json=KK).json()["_debug"]["raw"]
+    assert not raw.startswith("{") and raw.count("\n") >= 3      # модель «печатала» строки

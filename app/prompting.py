@@ -11,12 +11,31 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from app.leak import is_same_answer
 
 # Офлайн-справочник (app/cards.py): CARDS=1 — подставлять карточку темы в промпт.
 # Обучение и инференс должны идти с одинаковым значением.
 USE_CARDS = os.getenv("CARDS", "0") == "1"
+
+# Формат ответа МОДЕЛИ (сервис наружу всегда отдаёт один и тот же JSON из трёх полей):
+#   json  — по умолчанию: модель печатает JSON целиком (текущая обученная модель);
+#   lines — «строка на поле»: диагноз, шаги и проверочный вопрос с новой строки, без ключей,
+#           кавычек и скобок; JSON собирает код (на ~17 токенов меньше генерации на ответ).
+# Обучение, n-gram кэш и сервис должны идти с одним значением ANSWER_FORMAT (как CARDS).
+ANSWER_FORMATS = ("json", "lines")
+
+
+def answer_format(value: str | None = None) -> str:
+    """Формат из аргумента или переменной ANSWER_FORMAT; пусто — json, опечатка — ошибка."""
+    fmt = (os.getenv("ANSWER_FORMAT", "") if value is None else value).strip().lower() or "json"
+    if fmt not in ANSWER_FORMATS:
+        raise ValueError(f"ANSWER_FORMAT={fmt!r}: допустимо {' или '.join(ANSWER_FORMATS)}")
+    return fmt
+
+
+ANSWER_FORMAT = answer_format()
 
 SUBJECT_NAMES = {
     "ru": {"math": "математика", "physics": "физика", "chemistry": "химия",
@@ -73,6 +92,31 @@ def reference_answer(row: dict) -> dict:
             "check_question": row["ref_check"].strip()}
 
 
-def target_text(row: dict) -> str:
-    """Цель для SFT: компактный JSON эталона + конец реплики."""
-    return json.dumps(reference_answer(row), ensure_ascii=False) + "<|im_end|>"
+_BREAKS = re.compile(r"\s*[\r\n\u2028\u2029\u0085]+\s*")
+
+
+def render_answer(ans: dict, fmt: str | None = None) -> str:
+    """Ответ в том виде, в каком его печатает модель (без конца реплики).
+
+    json  — как раньше, байт в байт: json.dumps(..., ensure_ascii=False).
+    lines — диагноз, шаги, вопрос; каждое поле на своей строке. Разбор однозначен, только если
+            в полях нет переводов строк (их заменяем пробелом), диагноз и вопрос непустые и
+            шагов не меньше двух — иначе ошибка: такие данные чинят до обучения.
+    """
+    fmt = ANSWER_FORMAT if fmt is None else answer_format(fmt)
+    if fmt == "json":
+        return json.dumps(ans, ensure_ascii=False)
+    diag = _BREAKS.sub(" ", str(ans["diagnosis"])).strip()
+    hints = [h for h in (_BREAKS.sub(" ", str(x)).strip() for x in ans["hint_steps"]) if h]
+    check = _BREAKS.sub(" ", str(ans["check_question"])).strip()
+    if not diag or not check or len(hints) < 2:
+        raise ValueError("формат lines: нужен непустой диагноз, непустой вопрос и минимум два шага")
+    return "\n".join([diag, *hints, check])
+
+
+def target_text(row: dict, fmt: str | None = None) -> str:
+    """Цель для SFT: ответ эталона в формате ANSWER_FORMAT + конец реплики."""
+    try:
+        return render_answer(reference_answer(row), fmt) + "<|im_end|>"
+    except ValueError as exc:
+        raise ValueError(f"запись id={row.get('id')}: {exc}") from None
