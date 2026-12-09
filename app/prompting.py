@@ -13,9 +13,6 @@ import json
 
 from app.leak import is_same_answer
 
-SYSTEM = ("Ты — репетитор. Ответь JSON {diagnosis, hint_steps, check_question} "
-          "на языке задачи. Верный ответ не называй.")
-
 SUBJECT_NAMES = {
     "ru": {"math": "математика", "physics": "физика", "chemistry": "химия",
            "informatics": "информатика"},
@@ -45,9 +42,12 @@ def user_message(row: dict) -> str:
 
 
 def prompt_text(row: dict) -> str:
-    """Полный текст промпта в формате чат-шаблона Qwen3.5 (без мышления)."""
-    return (f"<|im_start|>system\n{SYSTEM}<|im_end|>\n"
-            f"<|im_start|>user\n{user_message(row)}<|im_end|>\n"
+    """Полный текст промпта в формате чат-шаблона Qwen3.5 (без мышления).
+
+    Системного промпта и few-shot нет: формат ответа модель берёт из дообучения,
+    а короткий промпт — это быстрый префилл (скорость жюри меряет в ток/с).
+    """
+    return (f"<|im_start|>user\n{user_message(row)}<|im_end|>\n"
             "<|im_start|>assistant\n<think>\n\n</think>\n\n")
 
 
