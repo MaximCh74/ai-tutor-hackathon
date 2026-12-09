@@ -46,6 +46,11 @@ LORA_ALPHA = int(os.getenv("LORA_ALPHA", "64"))
 BATCH = int(os.getenv("BATCH", "8"))
 # Сколько примеров идёт в видеокарту за раз; градиент копится до BATCH (T4 не вмещает 8 сразу)
 MICRO_BATCH = min(int(os.getenv("MICRO_BATCH", "2")), BATCH)
+# Справочник (CARDS=1): доля обучающих примеров без карточки — чтобы промпт без неё не был для модели новым
+# (на незнакомых темах карточка находится не всегда)
+CARD_DROP = float(os.getenv("CARD_DROP", "0.15"))
+# Замер потерь на отложенных темах каждые N шагов (0 — только по эпохам)
+EVAL_EVERY = int(os.getenv("EVAL_EVERY", "0"))
 OUTTYPE = os.getenv("OUTTYPE", "q8_0")
 QUANTS = [q for q in os.getenv("QUANTS", "").split(",") if q]
 OUT = Path(os.getenv("OUT_DIR", "/kaggle/working"))
@@ -117,13 +122,19 @@ def main() -> None:
 
     tok = AutoTokenizer.from_pretrained(BASE)
 
-    def encode(row: dict) -> dict:
-        p = tok(prompt_text(row), add_special_tokens=False)["input_ids"]
+    def encode(row: dict, training: bool) -> dict:
+        drop = training and random.Random(f"{SEED}:{row['id']}").random() < CARD_DROP
+        p = tok(prompt_text(row, USE_CARDS and not drop), add_special_tokens=False)["input_ids"]
         t = tok(target_text(row), add_special_tokens=False)["input_ids"]
         return {"ids": p + t, "labels": [-100] * len(p) + t}
 
-    train = [encode(r) for r in train_rows]
-    valid = [encode(r) for r in valid_rows]
+    train = [encode(r, True) for r in train_rows]
+    valid = [encode(r, False) for r in valid_rows]
+    if USE_CARDS:
+        from app.cards import find_card
+        found = sum(1 for r in valid_rows if find_card(r)[0])
+        log(f"справочник: карточка в промпте у {found} из {len(valid_rows)} отложенных записей, "
+            f"в обучении без карточки {CARD_DROP:.0%}")
     lens = sorted(len(x["ids"]) for x in train)
     log(f"токенов в примере: медиана {lens[len(lens) // 2]}, макс {lens[-1]}")
 
@@ -200,6 +211,16 @@ def main() -> None:
         opt.zero_grad(set_to_none=True)
         sched.step()
 
+    def after_step(train_loss: float) -> None:
+        if step % 20 == 0 or step == 1:
+            mem = torch.cuda.max_memory_allocated() / 2**30 if dev == "cuda" else 0.0
+            log(f"step {step}/{total} loss {train_loss:.4f} lr {sched.get_last_lr()[0]:.2e} "
+                f"{(time.time() - t0) / step:.2f} с/шаг, пик памяти {mem:.1f} ГБ")
+        if step % steps_per_epoch == 0:
+            log(f"эпоха {step // steps_per_epoch}: valid loss {evaluate():.4f}")
+        elif EVAL_EVERY and step % EVAL_EVERY == 0:
+            log(f"step {step}: valid loss {evaluate():.4f}")
+
     while step < total:
         pending, run_loss = 0, 0.0
         for ids, lab, att in batches(train, True):
@@ -212,18 +233,14 @@ def main() -> None:
                 continue
             optimizer_step()
             step += 1
-            if step % 20 == 0 or step == 1:
-                mem = torch.cuda.max_memory_allocated() / 2**30 if dev == "cuda" else 0.0
-                log(f"step {step}/{total} loss {run_loss / pending:.4f} lr {sched.get_last_lr()[0]:.2e} "
-                    f"{(time.time() - t0) / step:.2f} с/шаг, пик памяти {mem:.1f} ГБ")
+            after_step(run_loss / pending)
             pending, run_loss = 0, 0.0
-            if step % steps_per_epoch == 0:
-                log(f"эпоха {step // steps_per_epoch}: valid loss {evaluate():.4f}")
             if step >= total:
                 break
         if pending and step < total:  # хвост эпохи — неполный шаг
             optimizer_step()
             step += 1
+            after_step(run_loss / pending)
     log(f"обучение заняло {(time.time() - t0) / 60:.1f} мин, valid loss {evaluate():.4f}")
 
     # ---- слияние LoRA прямо в исходные safetensors
@@ -286,7 +303,8 @@ def main() -> None:
         "base": BASE, "llama_tag": LLAMA_TAG, "seed": SEED, "holdout": HOLDOUT,
         "valid_topics": sorted(VALID_TOPICS) if HOLDOUT else [], "epochs": EPOCHS, "lr": LR,
         "lora_r": LORA_R, "lora_alpha": LORA_ALPHA, "batch": BATCH, "micro_batch": MICRO_BATCH, "outtype": OUTTYPE,
-        "quants": QUANTS, "train_records": len(train_rows), "cards": USE_CARDS,
+        "quants": QUANTS, "train_records": len(train_rows), "cards": USE_CARDS, "card_drop": CARD_DROP if USE_CARDS else None,
+        "card_holdout": os.getenv("CARD_HOLDOUT", "0") == "1",
         "versions": {m: __import__(m).__version__ for m in ("torch", "transformers", "peft", "safetensors")},
         "python": sys.version.split()[0],
     }, ensure_ascii=False, indent=2), encoding="utf-8")
