@@ -1,0 +1,14 @@
+# В контекст сборки идёт только то, что копирует Dockerfile: без окружений Python,
+# внутренних файлов и истории git сборка занимает секунды, а не минуты.
+.git
+.venv*
+internal
+reports
+kaggle
+tests
+docs
+bench
+base
+**/__pycache__
+*.pyc
+bench_results.json

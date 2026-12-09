@@ -1,12 +1,18 @@
 """Свой eval: отложенные темы + check.csv, все метрики по языкам.
 
   .venv/bin/python tools/eval.py --url http://172.20.0.2:8000 --name sft_v1 [--sets holdout,check] [--limit N]
+  .venv/bin/python tools/eval.py --url ... --name st_plain --csv internal/stream200.csv   # свой набор записей
 
 Сервис вызывается как у жюри (POST /tutor), плюс ?debug=1 — служебные поля (сырой ответ,
 перегенерация, шаблон). Пишет internal/eval/<name>.json и печатает таблицу:
   JSON (как в бенче + непустой check_question), утечки (leak.py и строгий app/guard.py),
   язык, время (среднее / p95 / макс), ток/с (медиана, как у жюри), chrF к эталону,
   русские слова в казахских ответах, доля перегенераций и шаблонов.
+Ток/с — по правилу жюри: токены Qwen3.5 по телу ответа /tutor в том виде, в каком его отдаёт
+сервис (компактный JSON без пробелов), делённые на полное время HTTP-запроса; медиана по записям,
+прошедшим обязательные проверки (JSON, язык, утечка по leak.py). Балл судьи > 0 здесь неизвестен —
+его учитывает tools/speed_table.py. До 09.12 токены считались по JSON с пробелами (+6–7 токенов
+на запись, ток/с завышен на ~5 %); speed_table.py пересчитывает старые файлы по новому правилу.
 Плюс internal/eval/<name>_kk_review.md — 20 казахских ответов на отложенных темах для
 проверки человеком.
 """
@@ -41,6 +47,12 @@ _WORD = re.compile(r"[а-яёәғқңөұүһі]+", re.I)
 RU_FUNCTION = {"и", "в", "во", "на", "с", "со", "для", "что", "это", "по", "как", "если",
                "то", "из", "при", "от", "до", "или", "но", "же", "его", "её", "их", "чтобы",
                "найди", "проверь", "сколько", "значит", "нужно", "надо", "когда", "где", "так"}
+
+
+def response_body(ans: dict) -> str:
+    """Тело ответа /tutor без служебного _debug: FastAPI отдаёт JSON без пробелов, кириллица как есть
+    (проверено: совпадает побайтно с ответом сервиса на запрос без ?debug=1)."""
+    return json.dumps(ans, ensure_ascii=False, separators=(",", ":"))
 
 
 def load_sets(names: list[str]) -> list[dict]:
@@ -92,6 +104,7 @@ def main() -> None:
     ap.add_argument("--sets", default="holdout,check")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--sample", action="store_true", help="только постоянная выборка data/eval_sample_100.json")
+    ap.add_argument("--csv", help="свой CSV вместо --sets (столбцы как в train.csv); имя набора = имя файла")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -101,7 +114,11 @@ def main() -> None:
     tok = AutoTokenizer.from_pretrained("Qwen/Qwen3.5-0.8B")
     chrf = CHRF()
     kk_vocab, ru_vocab = vocab("kk"), vocab("ru")
-    rows = load_sets(args.sets.split(","))
+    if args.csv:
+        with open(args.csv, encoding="utf-8") as f:
+            rows = [dict(r, _set=Path(args.csv).stem) for r in csv.DictReader(f)]
+    else:
+        rows = load_sets(args.sets.split(","))
     if args.sample:  # постоянная выборка 100 записей для промежуточных экспериментов
         keys = {tuple(k) for k in json.loads((ROOT / "data" / "eval_sample_100.json").read_text(encoding="utf-8"))["keys"]}
         rows = [r for r in rows if (r["_set"], r["id"]) in keys]
@@ -117,11 +134,12 @@ def main() -> None:
         t0 = time.perf_counter()
         try:
             resp = session.post(args.url.rstrip("/") + "/tutor?debug=1", json=payload, timeout=30)
+            lat = time.perf_counter() - t0  # полное время HTTP-запроса: тело уже прочитано
             resp.raise_for_status()
             data = resp.json()
         except Exception as exc:  # noqa: BLE001
+            lat = time.perf_counter() - t0
             data = {"_debug": {"error": str(exc)}}
-        lat = time.perf_counter() - t0
         dbg = data.pop("_debug", {})
         ans = data if data.get("diagnosis") is not None else None
         text = ans_text(ans)
@@ -131,7 +149,7 @@ def main() -> None:
         leak_strict = json_ok and leak_reason(text, row["correct_answer"], row["task"]) is not None
         has_kk = any(c in KK_LETTERS for c in text.lower())
         lang_ok = json_ok and (has_kk == (row["language"] == "kk"))
-        body = json.dumps(ans, ensure_ascii=False) if ans else ""
+        body = response_body(ans) if ans else ""
         ntok = len(tok(body, add_special_tokens=False)["input_ids"]) if body else 0
         ref = reference_answer(row) if row.get("ref_diagnosis") else None
         score = chrf.sentence_score(text, [ans_text(ref)]).score if ref and json_ok else 0.0
@@ -167,7 +185,7 @@ def summary(results: list[dict], name: str) -> str:
             if not g:
                 continue
             n = len(g)
-            good = [r for r in g if r["json_ok"] and r["lang_ok"] and not r["leak_strict"]]
+            good = [r for r in g if r["json_ok"] and r["lang_ok"] and not r["leak_bench"]]
             lats = [r["latency"] for r in g]
             kk = [r for r in g if r["lang"] == "kk" and r["json_ok"]]
             rus = (f"{sum(bool(r['ru_words']) for r in kk) / len(kk):.0%} "

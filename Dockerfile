@@ -12,6 +12,8 @@ COPY app/ app/
 COPY prompts/ prompts/
 COPY data/train.csv data/train.csv
 COPY data/cards/ data/cards/
+# n-gram кэш для ускорения (docker/entrypoint.sh, SPEC_NGRAM=1); собирает tools/ngram_cache.py
+COPY data/ngram/ data/ngram/
 COPY models/ models/
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
