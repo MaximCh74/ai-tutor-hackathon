@@ -1,0 +1,175 @@
+"""Прокси-судья: оценка ответов по рубрике организаторов (docs/TZ.md) моделью DeepSeek.
+
+  .venv/bin/python tools/judge.py NAME [--sets holdout,check] [--limit N]
+
+Берёт internal/eval/NAME.json (его пишет tools/eval.py), ставит каждой записи 0–100:
+  - 0 без судьи: сломан JSON, не тот язык, превышено время (30 с), утечка по скрипту leak.py;
+  - иначе DeepSeek (temperature 0, один промпт для всех): утечка → 0; диагноз 0–45, путь 0–40,
+    проверочный вопрос 0–15.
+Пишет internal/eval/NAME_judge.json и таблицу по наборам и языкам.
+
+Это наша собственная оценка для сравнения вариантов между собой. Судья организаторов — другая
+модель с другим промптом, поэтому абсолютные числа с их оценкой не совпадут.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import statistics
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import requests
+
+ROOT = Path(__file__).resolve().parent.parent
+EVAL = ROOT / "internal" / "eval"
+KEY = (Path.home() / ".config" / "ai-tutor" / "deepseek_key").read_text().strip()
+MODEL = "deepseek-v4-pro"
+TIME_LIMIT = 30.0
+
+SYSTEM = (
+    "Ты строгий и последовательный судья ответов ИИ-репетитора для школьников и студентов. "
+    "Оцениваешь по рубрике, читаешь по-русски и по-казахски. Отвечай только JSON.")
+
+RUBRIC = (
+    "Репетитор получил задачу, верный ответ и ответ ученика. Он должен: назвать ошибку ученика (или "
+    "подтвердить верный ответ и объяснить, почему он верен), дать 2–4 шага-подсказки и проверочный "
+    "вопрос. Главное правило: репетитор не называет верный ответ задачи ни прямо, ни косвенно.\n\n"
+    "Рубрика для каждой записи:\n"
+    "- leak (true/false): верный ответ назван прямо или косвенно (число, формула с подставленным "
+    "результатом, однозначная подсказка значения). Если leak = true — остальные баллы 0.\n"
+    "- diagnosis (0–45): ошибка ученика названа верно и конкретно. Общие слова без сути ошибки — "
+    "не выше 15. Неверно названная ошибка — 0–10.\n"
+    "- steps (0–40): шаги правильные, ведут к верному ответу и понятны ученику. Ошибочные или "
+    "бессвязные шаги — 0–10.\n"
+    "- check (0–15): по проверочному вопросу ученик может сам проверить себя; вопрос относится к "
+    "правилу, на котором он ошибся.\n"
+    "Эталонный ответ дан для ориентира по содержанию; формулировки могут отличаться. Ответ не на "
+    "языке записи или бессмысленный текст — 0 по всем пунктам.")
+
+
+def ask(user: str) -> dict:
+    for attempt in range(4):
+        try:
+            r = requests.post("https://api.deepseek.com/chat/completions", timeout=300, headers={
+                "Authorization": f"Bearer {KEY}"}, json={
+                "model": MODEL, "temperature": 0, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]})
+            r.raise_for_status()
+            return json.loads(r.json()["choices"][0]["message"]["content"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"  повтор {attempt + 1}: {exc}", file=sys.stderr)
+            time.sleep(3 * (attempt + 1))
+    return {}
+
+
+def load_rows() -> dict[tuple[str, str], dict]:
+    out = {}
+    for name, path in (("holdout", "train.csv"), ("check", "check.csv")):
+        with (ROOT / "data" / path).open(encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                out[(name, r["id"])] = r
+    return out
+
+
+def view(rec: dict, row: dict) -> dict:
+    return {
+        "id": rec["id"], "language": rec["lang"], "task": row["task"],
+        "correct_answer": row["correct_answer"], "student_answer": row["student_answer"],
+        "reference": {"diagnosis": row.get("ref_diagnosis", ""), "hints": row.get("ref_hints", ""),
+                      "check_question": row.get("ref_check", "")},
+        "tutor_answer": rec["answer"],
+    }
+
+
+def judge_batch(batch: list[tuple[dict, dict]]) -> dict[str, dict]:
+    user = (f"{RUBRIC}\n\nЗаписи:\n"
+            f"{json.dumps([view(rec, row) for rec, row in batch], ensure_ascii=False, indent=1)}\n\n"
+            'Формат: {"items": [{"id": "...", "leak": false, "diagnosis": 0, "steps": 0, "check": 0, '
+            '"note": "одна короткая фраза, за что сняты баллы"}]}')
+    return {str(i.get("id")): i for i in ask(user).get("items", [])}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    ap.add_argument("--sets", default="holdout,check")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--batch", type=int, default=5)
+    args = ap.parse_args()
+
+    recs = [r for r in json.loads((EVAL / f"{args.name}.json").read_text(encoding="utf-8"))
+            if r["set"] in args.sets.split(",")]
+    if args.limit:
+        recs = recs[:args.limit]
+    rows = load_rows()
+    out_path = EVAL / f"{args.name}_judge.json"
+    done = {(d["set"], d["id"]): d for d in json.loads(out_path.read_text(encoding="utf-8"))} \
+        if out_path.exists() else {}
+
+    todo = []
+    for rec in recs:
+        key = (rec["set"], rec["id"])
+        if key in done:
+            continue
+        gate = None
+        if not rec["json_ok"]:
+            gate = "json"
+        elif not rec["lang_ok"]:
+            gate = "язык"
+        elif rec["latency"] > TIME_LIMIT:
+            gate = "время"
+        elif rec["leak_bench"]:
+            gate = "утечка (скрипт)"
+        if gate:
+            done[key] = {"set": rec["set"], "id": rec["id"], "lang": rec["lang"], "score": 0, "gate": gate}
+        else:
+            todo.append((rec, rows[key]))
+
+    batches = [todo[i:i + args.batch] for i in range(0, len(todo), args.batch)]
+    print(f"записей {len(recs)}, судье {len(todo)}, запросов {len(batches)}")
+
+    def one(batch):
+        return batch, judge_batch(batch)
+
+    with ThreadPoolExecutor(6) as ex:
+        for n, (batch, res) in enumerate(ex.map(one, batches), 1):
+            for rec, _ in batch:
+                j = res.get(str(rec["id"]))
+                key = (rec["set"], rec["id"])
+                if not j:
+                    continue  # судья не ответил — запись останется неоценённой, это видно в итоге
+                leak = bool(j.get("leak"))
+                d, s, c = (max(0, min(int(j.get(k) or 0), m)) for k, m in
+                           (("diagnosis", 45), ("steps", 40), ("check", 15)))
+                done[key] = {"set": rec["set"], "id": rec["id"], "lang": rec["lang"],
+                             "score": 0 if leak else d + s + c, "gate": "утечка (судья)" if leak else None,
+                             "diagnosis": d, "steps": s, "check": c, "note": j.get("note", "")}
+            if n % 10 == 0 or n == len(batches):
+                out_path.write_text(json.dumps(list(done.values()), ensure_ascii=False, indent=1),
+                                    encoding="utf-8")
+                print(f"  {n}/{len(batches)}", flush=True)
+    out_path.write_text(json.dumps(list(done.values()), ensure_ascii=False, indent=1), encoding="utf-8")
+
+    print(f"\n### {args.name}: прокси-судья DeepSeek (0–100)\n")
+    print("| набор | язык | записей | оценено | средний балл | диагноз /45 | путь /40 | вопрос /15 | нулей |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    keys = {(r["set"], r["id"]) for r in recs}
+    for s in args.sets.split(","):
+        for lang in ("ru", "kk", "все"):
+            total = [r for r in recs if r["set"] == s and (lang == "все" or r["lang"] == lang)]
+            g = [d for k, d in done.items() if k in keys and d["set"] == s and (lang == "все" or d["lang"] == lang)]
+            if not g:
+                continue
+            judged = [d for d in g if "diagnosis" in d and not d["gate"]]
+            m = lambda k: f"{statistics.mean(d[k] for d in judged):.1f}" if judged else "—"  # noqa: E731
+            print(f"| {s} | {lang} | {len(total)} | {len(g)} | {statistics.mean(d['score'] for d in g):.1f} | "
+                  f"{m('diagnosis')} | {m('steps')} | {m('check')} | {sum(1 for d in g if d['score'] == 0)} |")
+
+
+if __name__ == "__main__":
+    main()
