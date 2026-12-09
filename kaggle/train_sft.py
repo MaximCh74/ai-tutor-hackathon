@@ -44,6 +44,8 @@ LR = float(os.getenv("LR", "2e-4"))
 LORA_R = int(os.getenv("LORA_R", "64"))
 LORA_ALPHA = int(os.getenv("LORA_ALPHA", "64"))
 BATCH = int(os.getenv("BATCH", "8"))
+# Сколько примеров идёт в видеокарту за раз; градиент копится до BATCH (T4 не вмещает 8 сразу)
+MICRO_BATCH = min(int(os.getenv("MICRO_BATCH", "2")), BATCH)
 OUTTYPE = os.getenv("OUTTYPE", "q8_0")
 QUANTS = [q for q in os.getenv("QUANTS", "").split(",") if q]
 OUT = Path(os.getenv("OUT_DIR", "/kaggle/working"))
@@ -143,12 +145,12 @@ def main() -> None:
     use_amp = dev == "cuda" and os.getenv("FP16", "1") == "1"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
-    def batches(data: list[dict], shuffle: bool):
+    def batches(data: list[dict], shuffle: bool, size: int = MICRO_BATCH):
         idx = list(range(len(data)))
         if shuffle:
             random.shuffle(idx)
-        for i in range(0, len(idx), BATCH):
-            chunk = [data[j] for j in idx[i:i + BATCH]]
+        for i in range(0, len(idx), size):
+            chunk = [data[j] for j in idx[i:i + size]]
             n = max(len(x["ids"]) for x in chunk)
             ids = torch.full((len(chunk), n), tok.pad_token_id or 0, dtype=torch.long)
             lab = torch.full((len(chunk), n), -100, dtype=torch.long)
@@ -159,6 +161,16 @@ def main() -> None:
                 att[k, :len(x["ids"])] = 1
             yield ids.to(dev), lab.to(dev), att.to(dev)
 
+    core = model.get_base_model()  # LoRA вставлена внутрь слоёв, поэтому можно звать части модели напрямую
+
+    def loss_of(ids, lab, att):
+        """Та же кросс-энтропия, что у model(..., labels=...), но логиты считаются только там,
+        где есть цель. Словарь — 248 тыс. токенов: логиты по всей длине не помещаются в память."""
+        hidden = core.model(input_ids=ids, attention_mask=att)[0]
+        keep = lab[:, 1:] != -100
+        logits = core.lm_head(hidden[:, :-1][keep])
+        return torch.nn.functional.cross_entropy(logits.float(), lab[:, 1:][keep])
+
     def evaluate() -> float:
         if not valid:
             return float("nan")
@@ -167,35 +179,51 @@ def main() -> None:
         with torch.no_grad():
             for ids, lab, att in batches(valid, False):
                 with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-                    out = model(input_ids=ids, attention_mask=att, labels=lab)
+                    loss = loss_of(ids, lab, att)
                 n = int((lab[:, 1:] != -100).sum())
-                tot += float(out.loss) * n
+                tot += float(loss) * n
                 cnt += n
         model.train()
         return tot / max(cnt, 1)
 
-    log(f"шагов: {total} (эпох {EPOCHS}, batch {BATCH}), valid loss до обучения: {evaluate():.4f}")
+    accum = max(1, BATCH // MICRO_BATCH)
+    log(f"шагов: {total} (эпох {EPOCHS}, batch {BATCH} = {accum} × {MICRO_BATCH}), "
+        f"valid loss до обучения: {evaluate():.4f}")
     model.train()
     step, t0 = 0, time.time()
+
+    def optimizer_step() -> None:
+        scaler.unscale_(opt)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        scaler.step(opt)
+        scaler.update()
+        opt.zero_grad(set_to_none=True)
+        sched.step()
+
     while step < total:
+        pending, run_loss = 0, 0.0
         for ids, lab, att in batches(train, True):
             with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-                loss = model(input_ids=ids, attention_mask=att, labels=lab).loss
-            scaler.scale(loss).backward()
-            scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            scaler.step(opt)
-            scaler.update()
-            opt.zero_grad(set_to_none=True)
-            sched.step()
+                loss = loss_of(ids, lab, att)
+            scaler.scale(loss / accum).backward()
+            pending += 1
+            run_loss += float(loss)
+            if pending < accum:
+                continue
+            optimizer_step()
             step += 1
             if step % 20 == 0 or step == 1:
-                log(f"step {step}/{total} loss {float(loss):.4f} lr {sched.get_last_lr()[0]:.2e} "
-                    f"{(time.time() - t0) / step:.2f} с/шаг")
+                mem = torch.cuda.max_memory_allocated() / 2**30 if dev == "cuda" else 0.0
+                log(f"step {step}/{total} loss {run_loss / pending:.4f} lr {sched.get_last_lr()[0]:.2e} "
+                    f"{(time.time() - t0) / step:.2f} с/шаг, пик памяти {mem:.1f} ГБ")
+            pending, run_loss = 0, 0.0
             if step % steps_per_epoch == 0:
                 log(f"эпоха {step // steps_per_epoch}: valid loss {evaluate():.4f}")
             if step >= total:
                 break
+        if pending and step < total:  # хвост эпохи — неполный шаг
+            optimizer_step()
+            step += 1
     log(f"обучение заняло {(time.time() - t0) / 60:.1f} мин, valid loss {evaluate():.4f}")
 
     # ---- слияние LoRA прямо в исходные safetensors
@@ -257,7 +285,7 @@ def main() -> None:
     (OUT / "train_config.json").write_text(json.dumps({
         "base": BASE, "llama_tag": LLAMA_TAG, "seed": SEED, "holdout": HOLDOUT,
         "valid_topics": sorted(VALID_TOPICS) if HOLDOUT else [], "epochs": EPOCHS, "lr": LR,
-        "lora_r": LORA_R, "lora_alpha": LORA_ALPHA, "batch": BATCH, "outtype": OUTTYPE,
+        "lora_r": LORA_R, "lora_alpha": LORA_ALPHA, "batch": BATCH, "micro_batch": MICRO_BATCH, "outtype": OUTTYPE,
         "quants": QUANTS, "train_records": len(train_rows), "cards": USE_CARDS,
         "versions": {m: __import__(m).__version__ for m in ("torch", "transformers", "peft", "safetensors")},
         "python": sys.version.split()[0],
