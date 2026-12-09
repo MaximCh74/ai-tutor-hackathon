@@ -33,7 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.prompting import prompt_text, target_text  # noqa: E402
+from app.prompting import USE_CARDS, prompt_text, target_text  # noqa: E402
 
 BASE = "Qwen/Qwen3.5-0.8B"
 LLAMA_TAG = "b13075"  # та же версия llama.cpp, что в базовом образе
@@ -223,8 +223,8 @@ def main() -> None:
     src_dir = WORK / "llama-src"
     if not src_dir.exists():
         sh(f"git clone -q --depth 1 --branch {LLAMA_TAG} https://github.com/ggml-org/llama.cpp {src_dir}")
-        sh(f"{sys.executable} -m pip install -q --no-deps {src_dir}/gguf-py")
     gguf = OUT / "model.gguf"
+    # convert_hf_to_gguf.py сам подключает gguf-py из клона (без pip install)
     sh(f"{sys.executable} {src_dir}/convert_hf_to_gguf.py {dst} --outtype {OUTTYPE} --outfile {gguf}")
 
     if QUANTS:
@@ -247,7 +247,9 @@ def main() -> None:
         "base": BASE, "llama_tag": LLAMA_TAG, "seed": SEED, "holdout": HOLDOUT,
         "valid_topics": sorted(VALID_TOPICS) if HOLDOUT else [], "epochs": EPOCHS, "lr": LR,
         "lora_r": LORA_R, "lora_alpha": LORA_ALPHA, "batch": BATCH, "outtype": OUTTYPE,
-        "quants": QUANTS, "train_records": len(train_rows),
+        "quants": QUANTS, "train_records": len(train_rows), "cards": USE_CARDS,
+        "versions": {m: __import__(m).__version__ for m in ("torch", "transformers", "peft", "safetensors")},
+        "python": sys.version.split()[0],
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
