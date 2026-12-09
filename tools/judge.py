@@ -1,6 +1,7 @@
 """Прокси-судья: оценка ответов по рубрике организаторов (docs/TZ.md) моделью DeepSeek.
 
-  .venv/bin/python tools/judge.py NAME [--sets holdout,check] [--limit N]
+  .venv/bin/python tools/judge.py NAME            # постоянная выборка 100 записей (data/eval_sample_100.json)
+  .venv/bin/python tools/judge.py NAME --full     # все записи — только для кандидатов в финал
 
 Берёт internal/eval/NAME.json (его пишет tools/eval.py), ставит каждой записи 0–100:
   - 0 без судьи: сломан JSON, не тот язык, превышено время (30 с), утечка по скрипту leak.py;
@@ -100,14 +101,20 @@ def main() -> None:
     ap.add_argument("--sets", default="holdout,check")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--batch", type=int, default=5)
+    ap.add_argument("--full", action="store_true",
+                    help="все записи (для кандидатов в финал); по умолчанию — постоянная выборка из 100")
     args = ap.parse_args()
 
     recs = [r for r in json.loads((EVAL / f"{args.name}.json").read_text(encoding="utf-8"))
             if r["set"] in args.sets.split(",")]
+    if not args.full:
+        keys100 = {tuple(k) for k in json.loads(
+            (ROOT / "data" / "eval_sample_100.json").read_text(encoding="utf-8"))["keys"]}
+        recs = [r for r in recs if (r["set"], r["id"]) in keys100]
     if args.limit:
         recs = recs[:args.limit]
     rows = load_rows()
-    out_path = EVAL / f"{args.name}_judge.json"
+    out_path = EVAL / f"{args.name}_judge{'_full' if args.full else ''}.json"
     done = {(d["set"], d["id"]): d for d in json.loads(out_path.read_text(encoding="utf-8"))} \
         if out_path.exists() else {}
 

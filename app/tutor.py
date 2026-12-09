@@ -37,6 +37,8 @@ MAX_NEW_TOKENS = int(os.getenv("MAX_NEW_TOKENS", "320"))   # эталон kk —
 RETRY_TEMPERATURE = float(os.getenv("RETRY_TEMPERATURE", "0.5"))
 RETRY_BUDGET_S = float(os.getenv("RETRY_BUDGET_S", "12"))  # дольше — перегенерацию не делаем
 REPEAT_PENALTY = float(os.getenv("REPEAT_PENALTY", "1.0"))
+CACHE_PROMPT = os.getenv("CACHE_PROMPT", "0") == "1"
+LLAMA_WAIT_S = float(os.getenv("LLAMA_WAIT_S", "6"))         # сколько ждать llama-server после сбоя
 
 
 @dataclass
@@ -188,16 +190,34 @@ class LlamaCppBackend:
         self.base = os.getenv("LLAMA_URL", "http://127.0.0.1:8081")
         self.prompt_mode, self.fewshot = prompt_mode, fewshot
 
+    def _post(self, path: str, payload: dict):
+        """POST к llama-server. Если сервер не отвечает на соединение (перезапускается после сбоя —
+        его поднимает docker/entrypoint.sh), ждём его до LLAMA_WAIT_S секунд, а не сдаёмся сразу."""
+        import requests
+
+        deadline = time.monotonic() + LLAMA_WAIT_S
+        while True:
+            try:
+                resp = self.session.post(self.base + path, timeout=28, json=payload)
+                if resp.status_code != 503 or time.monotonic() >= deadline:  # 503 — модель ещё грузится
+                    return resp
+            except requests.ConnectionError:
+                if time.monotonic() >= deadline:
+                    raise
+            time.sleep(0.25)
+
     def generate(self, row: dict, temperature: float = 0.0, seed: int = 0) -> str:
         if self.prompt_mode == "sft":
-            resp = self.session.post(self.base + "/completion", timeout=28, json={
+            # cache_prompt выключен: у промптов нет общего начала, а кэш состояний llama-server
+            # (--cache-ram, по умолчанию 8 ГБ) при разных промптах растёт до лимита памяти контейнера.
+            resp = self._post("/completion", {
                 "prompt": prompt_text(row), "n_predict": MAX_NEW_TOKENS,
-                "temperature": temperature, "seed": seed, "cache_prompt": True,
+                "temperature": temperature, "seed": seed, "cache_prompt": CACHE_PROMPT,
                 "repeat_penalty": REPEAT_PENALTY, "stop": ["<|im_end|>"],
             })
             resp.raise_for_status()
             return resp.json()["content"]
-        resp = self.session.post(self.base + "/v1/chat/completions", timeout=28, json={
+        resp = self._post("/v1/chat/completions", {
             "messages": build_messages(row, self.fewshot),
             "temperature": temperature, "seed": seed, "max_tokens": MAX_NEW_TOKENS,
             "chat_template_kwargs": {"enable_thinking": False},

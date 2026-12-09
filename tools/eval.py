@@ -91,6 +91,7 @@ def main() -> None:
     ap.add_argument("--name", required=True)
     ap.add_argument("--sets", default="holdout,check")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--sample", action="store_true", help="только постоянная выборка data/eval_sample_100.json")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -101,6 +102,9 @@ def main() -> None:
     chrf = CHRF()
     kk_vocab, ru_vocab = vocab("kk"), vocab("ru")
     rows = load_sets(args.sets.split(","))
+    if args.sample:  # постоянная выборка 100 записей для промежуточных экспериментов
+        keys = {tuple(k) for k in json.loads((ROOT / "data" / "eval_sample_100.json").read_text(encoding="utf-8"))["keys"]}
+        rows = [r for r in rows if (r["_set"], r["id"]) in keys]
     if args.limit:
         random.Random(args.seed).shuffle(rows)
         rows = rows[:args.limit]
