@@ -1,0 +1,1023 @@
+[
+ {
+  "topic_ru": "решение показательного уравнения методом приведения к одному основанию",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "решение иррационального уравнения с отбором корней по ОДЗ",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "нахождение области определения логарифмической функции",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "сумма первых n членов арифметической прогрессии",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "производная показательной функции",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "уравнение касательной к графику функции в заданной точке",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "наибольшее и наименьшее значение функции на отрезке",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "площадь фигуры, ограниченной линиями",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "объём тела вращения вокруг оси абсцисс",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "интеграл от тригонометрической функции",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "решение тригонометрического неравенства на промежутке",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "аргумент комплексного числа",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "квадратный корень из комплексного числа",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "коэффициент при заданной степени в биноме Ньютона",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "формула полной вероятности",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "математическое ожидание дискретной случайной величины",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "дисперсия дискретной случайной величины",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "раскрытие неопределённости 0/0 по правилу Лопиталя",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "частные производные первого порядка функции двух переменных",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "градиент функции в точке",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "двойной интеграл по прямоугольной области",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "несобственный интеграл первого рода",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "сумма телескопического числового ряда",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "радиус сходимости степенного ряда",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "решение дифференциального уравнения с разделяющимися переменными",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "собственные значения матрицы 2x2",
+  "subject": "math",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Закон Кулона",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Напряжённость электрического поля точечного заряда",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Электрическая ёмкость плоского конденсатора",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Закон Ома для полной цепи",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Сила Ампера",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Сила Лоренца",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "ЭДС индукции в движущемся проводнике",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Энергия магнитного поля катушки",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Формула Томсона для колебательного контура",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Закон Джоуля — Ленца",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Закон всемирного тяготения",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Центростремительное ускорение",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Закон Архимеда",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Уравнение теплового баланса",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Основное уравнение МКТ (давление идеального газа)",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Закон Шарля (изохорный процесс)",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Первое начало термодинамики",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Математический маятник",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Дифракционная решётка",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Закон преломления света",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Энергия фотона",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Энергия связи атомного ядра",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Момент силы (равновесие рычага)",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Уравнение Бернулли",
+  "subject": "physics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Момент инерции твёрдого тела",
+  "subject": "physics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Адиабатный процесс",
+  "subject": "physics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Молярная концентрация раствора (молярность)",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Моляльность раствора",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Мольная доля компонента раствора",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Нормальная концентрация раствора",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Эмпирическая формула вещества по данным сгорания",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Молекулярная формула по относительной плотности газа",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Уравнение Менделеева–Клапейрона",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Парциальное давление газа в смеси (закон Дальтона)",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Отношение скоростей эффузии газов (закон Грэма)",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Расчёт теплоты по данным калориметрии",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Массовая доля примесей в техническом образце",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Изменение энтропии химической реакции",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Энергия Гиббса реакции и оценка самопроизвольности",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Электродный потенциал по уравнению Нернста",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Период полураспада реакции второго порядка",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Константа скорости реакции по уравнению Аррениуса",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "pH буферного раствора (уравнение Гендерсона–Хассельбаха)",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Растворимость малорастворимой соли из произведения растворимости",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Растворимость соли в присутствии общего иона",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Повышение температуры кипения раствора",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Понижение температуры замерзания раствора",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Осмотическое давление раствора",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Относительное понижение давления пара раствора (закон Рауля)",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Выход продукта реакции от теоретически возможного",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Определение формулы кристаллогидрата по массовой доле воды",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Степень диссоциации слабого электролита",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Минимальное количество бит для кодирования N символов",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Количество цветов в палитре при заданной глубине цвета",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Объём звукового файла",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Скорость передачи данных и время передачи файла",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число сравнений в сортировке выбором",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число сравнений в сортировке вставками",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число сравнений в сортировке слиянием",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число инверсий в массиве",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Вес минимального остовного дерева",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Максимальный поток в транспортной сети",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Расстояние Левенштейна между двумя строками",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Длина наибольшей общей подпоследовательности двух строк",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Максимальная стоимость рюкзака 0/1",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Минимальное число монет для суммы",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Результат обхода бинарного дерева (префиксный, инфиксный, постфиксный)",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Значение выражения в постфиксной записи",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Цикломатическая сложность программы",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число рёбер в полном графе на n вершинах",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число перемещений дисков в Ханойской башне",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число способов расставить скобки в цепочке матриц (число Каталана)",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Энтропия дискретного источника по Шеннону",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Средняя длина кода Хаффмана",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Расстояние Хэмминга между двумя двоичными словами",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число контрольных бит в коде Хэмминга",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Число страничных прерываний при алгоритме LRU",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "Разбиение виртуального адреса на номер страницы и смещение",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "new"
+ },
+ {
+  "topic_ru": "неупругий удар",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "energy_not_conserved"
+  ]
+ },
+ {
+  "topic_ru": "логарифмическое неравенство с основанием меньше 1",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "log_base_less_one"
+  ]
+ },
+ {
+  "topic_ru": "маска подсети",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "holdout",
+  "error_types": []
+ },
+ {
+  "topic_ru": "логарифмическое уравнение и ОДЗ",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "log_domain"
+  ]
+ },
+ {
+  "topic_ru": "период пружинного маятника",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "period_inverted"
+  ]
+ },
+ {
+  "topic_ru": "число обменов в сортировке пузырьком",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "swaps_worst_case"
+  ]
+ },
+ {
+  "topic_ru": "дальность полёта тела, брошенного под углом",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "range_sin2alpha"
+  ]
+ },
+ {
+  "topic_ru": "кратчайший путь в графе",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "greedy_path"
+  ]
+ },
+ {
+  "topic_ru": "определённый интеграл степенной функции",
+  "subject": "math",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "antiderivative_power"
+  ]
+ },
+ {
+  "topic_ru": "смешанное соединение резисторов",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "parallel_as_series"
+  ]
+ },
+ {
+  "topic_ru": "модуль степени комплексного числа",
+  "subject": "math",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "complex_modulus"
+  ]
+ },
+ {
+  "topic_ru": "формула Байеса",
+  "subject": "math",
+  "level": "вуз",
+  "source": "holdout",
+  "error_types": []
+ },
+ {
+  "topic_ru": "схема Бернулли",
+  "subject": "math",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "binomial_coefficient"
+  ]
+ },
+ {
+  "topic_ru": "pH сильной кислоты",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "ph_dilution",
+   "ph_diprotic"
+  ]
+ },
+ {
+  "topic_ru": "расчёт по недостатку",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "limiting_reagent"
+  ]
+ },
+ {
+  "topic_ru": "кинетика первого порядка",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "first_order_linear"
+  ]
+ },
+ {
+  "topic_ru": "тригонометрическое уравнение на отрезке",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "trig_roots_count"
+  ]
+ },
+ {
+  "topic_ru": "фотоэффект",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "photoeffect_sign"
+  ]
+ },
+ {
+  "topic_ru": "уравнение Менделеева — Клапейрона",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "celsius_not_kelvin"
+  ]
+ },
+ {
+  "topic_ru": "количество вещества и число частиц",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "moles_inverted"
+  ]
+ },
+ {
+  "topic_ru": "закон Гесса",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "hess_coefficients"
+  ]
+ },
+ {
+  "topic_ru": "массовая доля элемента",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "mass_fraction_index"
+  ]
+ },
+ {
+  "topic_ru": "разрядка конденсатора",
+  "subject": "physics",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "rc_charge_vs_discharge"
+  ]
+ },
+ {
+  "topic_ru": "объём газа при нестандартных условиях",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "stp_misuse"
+  ]
+ },
+ {
+  "topic_ru": "сумма геометрической прогрессии",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "geometric_sum_terms"
+  ]
+ },
+ {
+  "topic_ru": "перевод из шестнадцатеричной системы",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "base_weights"
+  ]
+ },
+ {
+  "topic_ru": "подсчёт числа операций в циклах",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "log_loop",
+   "triangular_loop"
+  ]
+ },
+ {
+  "topic_ru": "замечательный предел",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "limit_coefficients"
+  ]
+ },
+ {
+  "topic_ru": "КПД цикла Карно",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "holdout",
+  "error_types": []
+ },
+ {
+  "topic_ru": "число рекурсивных вызовов",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "recursion_calls"
+  ]
+ },
+ {
+  "topic_ru": "законы Фарадея",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "holdout",
+  "error_types": []
+ },
+ {
+  "topic_ru": "сочетания и размещения",
+  "subject": "math",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "order_matters"
+  ]
+ },
+ {
+  "topic_ru": "информационный объём сообщения",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "bits_ceiling"
+  ]
+ },
+ {
+  "topic_ru": "формула тонкой линзы",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "lens_formula_sign"
+  ]
+ },
+ {
+  "topic_ru": "таблица истинности с импликацией",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "implication_as_and"
+  ]
+ },
+ {
+  "topic_ru": "объём растрового изображения",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "bits_vs_bytes"
+  ]
+ },
+ {
+  "topic_ru": "производная сложной функции",
+  "subject": "math",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "chain_rule"
+  ]
+ },
+ {
+  "topic_ru": "константа равновесия",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "kc_exponents"
+  ]
+ },
+ {
+  "topic_ru": "мёртвая петля",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "loop_min_height"
+  ]
+ },
+ {
+  "topic_ru": "дополнительный код",
+  "subject": "informatics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "twos_complement_plus_one"
+  ]
+ },
+ {
+  "topic_ru": "интегрирование по частям",
+  "subject": "math",
+  "level": "вуз",
+  "source": "holdout",
+  "error_types": []
+ },
+ {
+  "topic_ru": "закон радиоактивного распада",
+  "subject": "physics",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "decay_linear"
+  ]
+ },
+ {
+  "topic_ru": "pH слабой кислоты",
+  "subject": "chemistry",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "weak_acid_as_strong"
+  ]
+ },
+ {
+  "topic_ru": "разбавление растворов",
+  "subject": "chemistry",
+  "level": "старшая школа",
+  "source": "train",
+  "error_types": [
+   "dilution_total_vs_added"
+  ]
+ },
+ {
+  "topic_ru": "двоичный поиск",
+  "subject": "informatics",
+  "level": "вуз",
+  "source": "train",
+  "error_types": [
+   "binary_search_linear"
+  ]
+ }
+]

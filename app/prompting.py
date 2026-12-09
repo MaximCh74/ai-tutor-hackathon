@@ -46,7 +46,7 @@ def user_message(row: dict, use_cards: bool | None = None) -> str:
            f"Ответ ученика: {row['student_answer']} ({VERDICT[lang][right]})")
     if USE_CARDS if use_cards is None else use_cards:
         from app.cards import card_line, find_card
-        card = find_card(row)
+        card, _ = find_card(row)
         if card:
             msg += "\n" + card_line(card, lang)
     return msg

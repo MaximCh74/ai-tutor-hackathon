@@ -90,6 +90,17 @@ def main() -> None:
     import numpy as np
     import torch
     from peft import LoraConfig, get_peft_model
+
+    # В образе Kaggle стоит старый torchao (0.10), и peft падает на нём ImportError при создании LoRA,
+    # хотя квантование torchao нам не нужно. Говорим peft, что torchao нет (без pip install).
+    import importlib
+    for _mod in ("peft.import_utils", "peft.utils.quantization_utils", "peft.tuners.lora.torchao"):
+        try:
+            _m = importlib.import_module(_mod)
+        except ImportError:
+            continue
+        if hasattr(_m, "is_torchao_available"):
+            _m.is_torchao_available = lambda: False
     from transformers import AutoModelForImageTextToText, AutoTokenizer
 
     random.seed(SEED)
