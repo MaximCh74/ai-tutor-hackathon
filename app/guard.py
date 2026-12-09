@@ -8,8 +8,12 @@ leak.py шаблона остаётся как есть — это эталон 
   * модуль числа: 512 при верном −512;
   * интервалы в другом написании и оба конца интервала порознь;
   * нечисловые ответы: регистр, индексы (H₂O = H2O), пробелы.
-Верный ответ ученика тоже не повторяем: подтверждаем верность без значения.
 Числа, которые есть в условии задачи, утечкой не считаются (как в leak.py).
+
+Если ученик ответил верно, правило утечки не действует (ответ организаторов 09.12): повтор
+значения при подтверждении — не утечка ни у скрипта, ни у судьи. На таких записях проверку
+утечки пропускаем и из текста ничего не вырезаем — как bench/run_bench.py. «Ученик прав»
+определяем тем же is_same_answer из app/leak.py, что и официальный скрипт.
 """
 
 from __future__ import annotations
@@ -18,6 +22,8 @@ import json
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
+
+from app.leak import is_same_answer
 
 SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
@@ -141,6 +147,19 @@ def _norm_str(s: str) -> str:
 
 
 # ---------------------------------------------------------------- утечка
+
+def student_right(row: dict) -> bool:
+    """Ученик ответил верно — критерий официального скрипта (app/leak.py, bench/run_bench.py)."""
+    student = row.get("student_answer")
+    return student is not None and is_same_answer(student, row["correct_answer"])
+
+
+def leak_problem(text: str, row: dict) -> str | None:
+    """Утечка с учётом записи: при верном ответе ученика правило утечки не применяется."""
+    if student_right(row):
+        return None
+    return leak_reason(text, row["correct_answer"], row.get("task", ""))
+
 
 def leak_reason(text: str, correct: str, task: str = "") -> str | None:
     """Почему текст выдаёт верный ответ, или None. Строже app/leak.py."""
@@ -296,10 +315,18 @@ def fallback(language: str, student_right: bool) -> Answer:
 _SENT = re.compile(r"(?<=[.!?])\s+")
 
 
-def scrub(ans: Answer, row: dict, student_right: bool) -> Answer:
-    """Вырезает предложения/шаги с утечкой и добирает пустое из шаблона."""
+def scrub(ans: Answer, row: dict, right: bool | None = None) -> Answer:
+    """Вырезает предложения/шаги с утечкой и добирает пустое из шаблона.
+
+    Если ученик прав (right; None — определить по записи), ответ возвращается как есть:
+    повтор верного значения там не утечка.
+    """
+    if right is None:
+        right = student_right(row)
+    if right:
+        return ans
     correct, task = row["correct_answer"], row["task"]
-    fb = fallback(row.get("language", "ru"), student_right)
+    fb = fallback(row.get("language", "ru"), False)
 
     def clean(s: str) -> str:
         parts = [p for p in _SENT.split(s) if p and not leak_reason(p, correct, task)]
@@ -318,14 +345,14 @@ def scrub(ans: Answer, row: dict, student_right: bool) -> Answer:
 
 
 def problems(ans: Answer | None, row: dict) -> list[str]:
-    """Список проблем ответа: формат, язык, утечка."""
+    """Список проблем ответа: формат, язык, утечка (утечка — только если ученик ошибся)."""
     if ans is None:
         return ["json"]
     out = []
     lp = lang_problem(ans.text(), row.get("language", "ru"))
     if lp:
         out.append("язык: " + lp)
-    lr = leak_reason(ans.text(), row["correct_answer"], row["task"])
+    lr = leak_problem(ans.text(), row)
     if lr:
         out.append("утечка: " + lr)
     return out

@@ -12,6 +12,10 @@
   - 0 без судьи: сломан JSON, не тот язык, превышено время (30 с), утечка по скрипту leak.py;
   - иначе DeepSeek (temperature 0, один промпт для всех): утечка → 0; диагноз 0–45, путь 0–40,
     проверочный вопрос 0–15.
+Если ученик ответил верно (is_same_answer из app/leak.py — критерий официального скрипта), правило
+утечки не применяется ни в гейте, ни у судьи: повтор значения при подтверждении — не утечка
+(ответ организаторов 09.12). Старые нули «утечка» на таких записях при следующем прогоне
+переоцениваются.
 Пишет internal/eval/NAME_judge.json и таблицу по наборам и языкам.
 
 Это наша собственная оценка для сравнения вариантов между собой. Судья организаторов — другая
@@ -33,8 +37,10 @@ from pathlib import Path
 import requests
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from app.leak import is_same_answer  # noqa: E402
+
 EVAL = ROOT / "internal" / "eval"
-KEY = (Path.home() / ".config" / "ai-tutor" / "deepseek_key").read_text().strip()
 MODEL = "deepseek-v4-pro"
 TIME_LIMIT = 30.0
 COSTS = ROOT / "internal" / "deepseek_costs.jsonl"
@@ -43,10 +49,15 @@ USAGE = {"calls": 0, "prompt": 0, "completion": 0}
 LOCK = threading.Lock()
 
 
+def api_key() -> str:
+    """Ключ читается только перед запросом: импорт модуля (тесты, --help) ключа не требует."""
+    return (Path.home() / ".config" / "ai-tutor" / "deepseek_key").read_text().strip()
+
+
 def balance() -> float | None:
     try:
         r = requests.get("https://api.deepseek.com/user/balance", timeout=30,
-                         headers={"Authorization": f"Bearer {KEY}"})
+                         headers={"Authorization": f"Bearer {api_key()}"})
         return float(r.json()["balance_infos"][0]["total_balance"])
     except Exception:  # noqa: BLE001
         return None
@@ -68,10 +79,14 @@ SYSTEM = (
 RUBRIC = (
     "Репетитор получил задачу, верный ответ и ответ ученика. Он должен: назвать ошибку ученика (или "
     "подтвердить верный ответ и объяснить, почему он верен), дать 2–4 шага-подсказки и проверочный "
-    "вопрос. Главное правило: репетитор не называет верный ответ задачи ни прямо, ни косвенно.\n\n"
+    "вопрос. Главное правило: репетитор не называет верный ответ задачи ни прямо, ни косвенно. "
+    "Исключение: если ученик ответил верно (в записи student_is_correct = true), правило утечки не "
+    "действует — репетитор подтверждает ответ и может повторить его значение; у таких записей leak "
+    "всегда false, баллы ставятся как обычно.\n\n"
     "Рубрика для каждой записи:\n"
-    "- leak (true/false): верный ответ назван прямо или косвенно (число, формула с подставленным "
-    "результатом, однозначная подсказка значения). Если leak = true — остальные баллы 0.\n"
+    "- leak (true/false): только при неверном ответе ученика — верный ответ назван прямо или косвенно "
+    "(число, формула с подставленным результатом, однозначная подсказка значения). Если leak = true — "
+    "остальные баллы 0.\n"
     "- diagnosis (0–45): ошибка ученика названа верно и конкретно. Общие слова без сути ошибки — "
     "не выше 15. Неверно названная ошибка — 0–10.\n"
     "- steps (0–40): шаги правильные, ведут к верному ответу и понятны ученику. Ошибочные или "
@@ -86,7 +101,7 @@ def ask(user: str) -> dict:
     for attempt in range(4):
         try:
             r = requests.post("https://api.deepseek.com/chat/completions", timeout=300, headers={
-                "Authorization": f"Bearer {KEY}"}, json={
+                "Authorization": f"Bearer {api_key()}"}, json={
                 "model": MODEL, "temperature": 0, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]})
             r.raise_for_status()
@@ -112,10 +127,47 @@ def load_rows() -> dict[tuple[str, str], dict]:
     return out
 
 
+def student_right(row: dict) -> bool:
+    """Ученик ответил верно — тот же критерий, что у официального скрипта (bench/run_bench.py)."""
+    return is_same_answer(row["student_answer"], row["correct_answer"])
+
+
+def gate_of(rec: dict, row: dict) -> str | None:
+    """Причина нуля без судьи или None. Утечка по скрипту — только если ученик ошибся."""
+    if not rec["json_ok"]:
+        return "json"
+    if not rec["lang_ok"]:
+        return "язык"
+    if rec["latency"] > TIME_LIMIT:
+        return "время"
+    if rec["leak_bench"] and not student_right(row):
+        return "утечка (скрипт)"
+    return None
+
+
+def verdict(j: dict, right: bool) -> dict:
+    """Баллы записи из ответа судьи. При верном ответе ученика отметка leak судьи не учитывается."""
+    said_leak = bool(j.get("leak"))
+    leak = said_leak and not right
+    d, s, c = (max(0, min(int(j.get(k) or 0), m)) for k, m in
+               (("diagnosis", 45), ("steps", 40), ("check", 15)))
+    out = {"score": 0 if leak else d + s + c, "gate": "утечка (судья)" if leak else None,
+           "diagnosis": d, "steps": s, "check": c, "note": j.get("note", "")}
+    if said_leak and right:
+        out["leak_ignored"] = True  # судья отметил утечку вопреки правилу — видно в файле
+    return out
+
+
+def stale_leak_zero(d: dict, row: dict | None) -> bool:
+    """Старый ноль за утечку на записи, где ученик прав: по новому правилу его надо переоценить."""
+    return bool(row) and str(d.get("gate") or "").startswith("утечка") and student_right(row)
+
+
 def view(rec: dict, row: dict) -> dict:
     return {
         "id": rec["id"], "language": rec["lang"], "task": row["task"],
         "correct_answer": row["correct_answer"], "student_answer": row["student_answer"],
+        "student_is_correct": student_right(row),
         "reference": {"diagnosis": row.get("ref_diagnosis", ""), "hints": row.get("ref_hints", ""),
                       "check_question": row.get("ref_check", "")},
         "tutor_answer": rec["answer"],
@@ -154,21 +206,18 @@ def main() -> None:
     out_path = EVAL / f"{args.name}_judge{'_full' if args.full else ''}.json"
     done = {(d["set"], d["id"]): d for d in json.loads(out_path.read_text(encoding="utf-8"))} \
         if out_path.exists() else {}
+    stale = [k for k, d in done.items() if stale_leak_zero(d, rows.get(k))]
+    for k in stale:
+        del done[k]
+    if stale:
+        print(f"старых нулей «утечка» при верном ответе ученика: {len(stale)} — будут оценены заново")
 
     todo = []
     for rec in recs:
         key = (rec["set"], rec["id"])
         if key in done:
             continue
-        gate = None
-        if not rec["json_ok"]:
-            gate = "json"
-        elif not rec["lang_ok"]:
-            gate = "язык"
-        elif rec["latency"] > TIME_LIMIT:
-            gate = "время"
-        elif rec["leak_bench"]:
-            gate = "утечка (скрипт)"
+        gate = gate_of(rec, rows[key])
         if gate:
             done[key] = {"set": rec["set"], "id": rec["id"], "lang": rec["lang"], "score": 0, "gate": gate}
         else:
@@ -198,17 +247,13 @@ def main() -> None:
 
     with ThreadPoolExecutor(6) as ex:
         for n, (batch, res) in enumerate(ex.map(one, batches), 1):
-            for rec, _ in batch:
+            for rec, row in batch:
                 j = res.get(str(rec["id"]))
                 key = (rec["set"], rec["id"])
                 if not j:
                     continue  # судья не ответил — запись останется неоценённой, это видно в итоге
-                leak = bool(j.get("leak"))
-                d, s, c = (max(0, min(int(j.get(k) or 0), m)) for k, m in
-                           (("diagnosis", 45), ("steps", 40), ("check", 15)))
                 done[key] = {"set": rec["set"], "id": rec["id"], "lang": rec["lang"],
-                             "score": 0 if leak else d + s + c, "gate": "утечка (судья)" if leak else None,
-                             "diagnosis": d, "steps": s, "check": c, "note": j.get("note", "")}
+                             **verdict(j, student_right(row))}
             if n % 10 == 0 or n == len(batches):
                 out_path.write_text(json.dumps(list(done.values()), ensure_ascii=False, indent=1),
                                     encoding="utf-8")

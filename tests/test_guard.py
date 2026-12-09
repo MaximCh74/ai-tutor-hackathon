@@ -1,6 +1,7 @@
 """Юнит-тесты строгой проверки утечек, языка и формата (app/guard.py)."""
 
-from app.guard import Answer, lang_problem, leak_reason, parse_json, parse_number, scrub
+from app.guard import (Answer, lang_problem, leak_problem, leak_reason, parse_json, parse_number,
+                       problems, scrub, student_right)
 
 
 def leaks(text, correct, task=""):
@@ -100,3 +101,47 @@ def test_scrub_removes_leaky_parts():
     assert leak_reason(out.text(), "7/12", row["task"]) is None
     assert out.diagnosis == "Ты сложил знаменатели."
     assert len(out.hint_steps) >= 2
+
+
+# ---- ученик ответил верно: правило утечки не действует (как в bench/run_bench.py)
+RIGHT_ROW = {"language": "ru", "task": "Вычислите 1/3 + 1/4", "correct_answer": "7/12",
+             "student_answer": "7/12"}
+WRONG_ROW = {**RIGHT_ROW, "student_answer": "2/7"}
+REPEATS_VALUE = Answer("Твой ответ 7/12 верный: ты привёл дроби к общему знаменателю.",
+                       ["Общий знаменатель здесь 12", "Сложи числители и получи 7/12"],
+                       "Почему в ответе остаётся 7/12, а не сокращается?")
+
+
+def test_student_right_uses_official_criterion():
+    assert student_right(RIGHT_ROW)
+    assert not student_right(WRONG_ROW)
+    # как is_same_answer в app/leak.py: запятая/точка и единица измерения не мешают
+    assert student_right({"correct_answer": "0,5", "student_answer": "0.5"})
+    assert student_right({"correct_answer": "5", "student_answer": "5 м"})
+    # запись, которую официальный скрипт числом не считает, — ученик «не прав», утечка проверяется
+    assert not student_right({"correct_answer": "300000000", "student_answer": "3·10^8"})
+    assert not student_right({"correct_answer": "5"})  # нет ответа ученика
+
+
+def test_right_student_value_repeat_is_not_a_problem():
+    assert leak_reason(REPEATS_VALUE.text(), "7/12", RIGHT_ROW["task"])  # сам текст значение называет
+    assert leak_problem(REPEATS_VALUE.text(), RIGHT_ROW) is None
+    assert problems(REPEATS_VALUE, RIGHT_ROW) == []
+
+
+def test_wrong_student_value_repeat_is_still_a_leak():
+    assert leak_problem(REPEATS_VALUE.text(), WRONG_ROW)
+    assert any(p.startswith("утечка") for p in problems(REPEATS_VALUE, WRONG_ROW))
+
+
+def test_right_student_other_checks_still_work():
+    kk_text = Answer("Жауабың дұрыс: 7/12.", ["Ортақ бөлімді тап", "Алымдарды қос"], "Неге 12?")
+    assert any(p.startswith("язык") for p in problems(kk_text, RIGHT_ROW))  # казахский в русской записи
+    assert problems(None, RIGHT_ROW) == ["json"]
+
+
+def test_scrub_keeps_everything_when_student_right():
+    assert scrub(REPEATS_VALUE, RIGHT_ROW, True) is REPEATS_VALUE
+    assert scrub(REPEATS_VALUE, RIGHT_ROW) is REPEATS_VALUE          # верность определяется по записи
+    out = scrub(REPEATS_VALUE, WRONG_ROW)
+    assert leak_reason(out.text(), "7/12", WRONG_ROW["task"]) is None

@@ -14,6 +14,8 @@
 Проверки (GUARD=1 по умолчанию, GUARD=0 — поведение шаблона, для A/B):
   JSON, язык и утечка (app/guard.py, строже app/leak.py) -> при проблеме одна перегенерация
   -> вырезание предложений с утечкой -> безопасный шаблон на языке записи.
+  Если ученик ответил верно, утечка не проверяется и ничего не вырезается (как в бенче
+  организаторов): повтор верного значения при подтверждении — не утечка.
 """
 
 from __future__ import annotations
@@ -271,7 +273,7 @@ class Tutor:
         used_fallback = False
         if ans is None or any(p.startswith("язык") for p in probs):
             ans, used_fallback = guard.fallback(row.get("language", "ru"), right), True
-        elif probs:  # осталась утечка
+        elif probs:  # осталась утечка (бывает только при неверном ответе ученика)
             ans = guard.scrub(ans, row, right)
         self.last_info = {"retry": retried, "fallback": used_fallback, "problems": first,
                           "final_problems": probs}
