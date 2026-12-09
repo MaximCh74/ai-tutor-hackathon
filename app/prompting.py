@@ -67,26 +67,8 @@ def split_hints(ref_hints: str) -> list[str]:
     return [s.strip() for s in ref_hints.split(" | ") if s.strip()]
 
 
-# Педагогический стиль (docs/METHODICHKA.md): STYLE=<режим> — брать диагноз, переписанный
-# tools/restyle.py и прошедший проверки (data/style/diagnosis_<режим>.json); иначе — эталон как есть.
-STYLE = os.getenv("STYLE", "")
-_STYLED: dict[str, str] | None = None
-
-
-def styled_diagnosis(row: dict) -> str | None:
-    global _STYLED
-    if not STYLE:
-        return None
-    if _STYLED is None:
-        from pathlib import Path
-        path = Path(__file__).resolve().parent.parent / "data" / "style" / f"diagnosis_{STYLE}.json"
-        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        _STYLED = {k: v["diagnosis"] for k, v in data.items() if v.get("ok")}
-    return _STYLED.get(str(row.get("id")))
-
-
 def reference_answer(row: dict) -> dict:
-    return {"diagnosis": styled_diagnosis(row) or row["ref_diagnosis"].strip(),
+    return {"diagnosis": row["ref_diagnosis"].strip(),
             "hint_steps": split_hints(row["ref_hints"]),
             "check_question": row["ref_check"].strip()}
 

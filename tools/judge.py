@@ -2,6 +2,11 @@
 
   .venv/bin/python tools/judge.py NAME            # постоянная выборка 100 записей (data/eval_sample_100.json)
   .venv/bin/python tools/judge.py NAME --full     # все записи — только для кандидатов в финал
+  .venv/bin/python tools/judge.py NAME --estimate # ничего не тратит: сколько записей уйдёт судье и во что это обойдётся
+
+Бюджет DeepSeek ограничен остатком на счёте. Каждый прогон пишет в internal/deepseek_costs.jsonl,
+сколько записей оценено, сколько токенов ушло и на сколько уменьшился остаток; по этой истории
+`--estimate` считает цену следующего прогона.
 
 Берёт internal/eval/NAME.json (его пишет tools/eval.py), ставит каждой записи 0–100:
   - 0 без судьи: сломан JSON, не тот язык, превышено время (30 с), утечка по скрипту leak.py;
@@ -20,6 +25,7 @@ import csv
 import json
 import statistics
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,6 +37,24 @@ EVAL = ROOT / "internal" / "eval"
 KEY = (Path.home() / ".config" / "ai-tutor" / "deepseek_key").read_text().strip()
 MODEL = "deepseek-v4-pro"
 TIME_LIMIT = 30.0
+COSTS = ROOT / "internal" / "deepseek_costs.jsonl"
+USAGE = {"calls": 0, "prompt": 0, "completion": 0}
+LOCK = threading.Lock()
+
+
+def balance() -> float | None:
+    try:
+        r = requests.get("https://api.deepseek.com/user/balance", timeout=30,
+                         headers={"Authorization": f"Bearer {KEY}"})
+        return float(r.json()["balance_infos"][0]["total_balance"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def cost_history() -> list[dict]:
+    if not COSTS.exists():
+        return []
+    return [json.loads(line) for line in COSTS.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 SYSTEM = (
     "Ты строгий и последовательный судья ответов ИИ-репетитора для школьников и студентов. "
@@ -61,7 +85,13 @@ def ask(user: str) -> dict:
                 "model": MODEL, "temperature": 0, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]})
             r.raise_for_status()
-            return json.loads(r.json()["choices"][0]["message"]["content"])
+            body = r.json()
+            u = body.get("usage") or {}
+            with LOCK:
+                USAGE["calls"] += 1
+                USAGE["prompt"] += int(u.get("prompt_tokens") or 0)
+                USAGE["completion"] += int(u.get("completion_tokens") or 0)
+            return json.loads(body["choices"][0]["message"]["content"])
         except Exception as exc:  # noqa: BLE001
             print(f"  повтор {attempt + 1}: {exc}", file=sys.stderr)
             time.sleep(3 * (attempt + 1))
@@ -103,6 +133,8 @@ def main() -> None:
     ap.add_argument("--batch", type=int, default=5)
     ap.add_argument("--full", action="store_true",
                     help="все записи (для кандидатов в финал); по умолчанию — постоянная выборка из 100")
+    ap.add_argument("--estimate", action="store_true",
+                    help="не вызывать судью: показать число записей и оценку стоимости по прошлым прогонам")
     args = ap.parse_args()
 
     recs = [r for r in json.loads((EVAL / f"{args.name}.json").read_text(encoding="utf-8"))
@@ -139,6 +171,18 @@ def main() -> None:
 
     batches = [todo[i:i + args.batch] for i in range(0, len(todo), args.batch)]
     print(f"записей {len(recs)}, судье {len(todo)}, запросов {len(batches)}")
+    hist = [h for h in cost_history() if h.get("judged") and h.get("spent") is not None]
+    per_rec = sum(h["spent"] for h in hist) / sum(h["judged"] for h in hist) if hist else None
+    left = balance()
+    if per_rec is not None:
+        print(f"оценка стоимости: {len(todo)} × ${per_rec:.4f} = ${len(todo) * per_rec:.2f} "
+              f"(по {sum(h['judged'] for h in hist)} оценённым записям прошлых прогонов); остаток ${left}")
+    else:
+        print(f"оценка стоимости: прошлых прогонов с замером нет; остаток ${left}")
+    if args.estimate:
+        return
+    if per_rec is not None and left is not None and len(todo) * per_rec > left:
+        sys.exit("остатка DeepSeek не хватит на этот прогон — остановлено до запросов")
 
     def one(batch):
         return batch, judge_batch(batch)
@@ -161,6 +205,21 @@ def main() -> None:
                                     encoding="utf-8")
                 print(f"  {n}/{len(batches)}", flush=True)
     out_path.write_text(json.dumps(list(done.values()), ensure_ascii=False, indent=1), encoding="utf-8")
+
+    if todo:
+        time.sleep(5)  # остаток на счёте обновляется с небольшой задержкой
+        after = balance()
+        spent = round(left - after, 2) if left is not None and after is not None else None
+        judged_now = sum(1 for rec, _ in todo if "diagnosis" in done.get((rec["set"], rec["id"]), {}))
+        COSTS.parent.mkdir(exist_ok=True)
+        with COSTS.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"when": time.strftime("%Y-%m-%d %H:%M"), "task": f"judge {args.name}"
+                                + (" --full" if args.full else ""), "judged": judged_now,
+                                "calls": USAGE["calls"], "prompt_tokens": USAGE["prompt"],
+                                "completion_tokens": USAGE["completion"], "spent": spent,
+                                "balance_after": after}, ensure_ascii=False) + "\n")
+        print(f"DeepSeek: запросов {USAGE['calls']}, токенов вход {USAGE['prompt']} / выход "
+              f"{USAGE['completion']}, списано ${spent}, остаток ${after}")
 
     print(f"\n### {args.name}: прокси-судья DeepSeek (0–100)\n")
     print("| набор | язык | записей | оценено | средний балл | диагноз /45 | путь /40 | вопрос /15 | нулей |")
