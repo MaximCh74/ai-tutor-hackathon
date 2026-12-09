@@ -38,6 +38,7 @@ KEY = (Path.home() / ".config" / "ai-tutor" / "deepseek_key").read_text().strip(
 MODEL = "deepseek-v4-pro"
 TIME_LIMIT = 30.0
 COSTS = ROOT / "internal" / "deepseek_costs.jsonl"
+PRICE_IN, PRICE_OUT = 0.55, 2.19  # $ за миллион токенов, верхняя оценка (вход без кэша)
 USAGE = {"calls": 0, "prompt": 0, "completion": 0}
 LOCK = threading.Lock()
 
@@ -49,6 +50,10 @@ def balance() -> float | None:
         return float(r.json()["balance_infos"][0]["total_balance"])
     except Exception:  # noqa: BLE001
         return None
+
+
+def price(prompt_tokens: int, completion_tokens: int) -> float:
+    return (prompt_tokens * PRICE_IN + completion_tokens * PRICE_OUT) / 1e6
 
 
 def cost_history() -> list[dict]:
@@ -171,14 +176,18 @@ def main() -> None:
 
     batches = [todo[i:i + args.batch] for i in range(0, len(todo), args.batch)]
     print(f"записей {len(recs)}, судье {len(todo)}, запросов {len(batches)}")
-    hist = [h for h in cost_history() if h.get("judged") and h.get("spent") is not None]
-    per_rec = sum(h["spent"] for h in hist) / sum(h["judged"] for h in hist) if hist else None
+    # Цена считается по токенам: остаток на счёте DeepSeek списывается с задержкой в несколько минут,
+    # поэтому сразу после прогона по нему цену не узнать. Тарифы — верхняя оценка, сверена с остатком.
+    hist = [h for h in cost_history() if h.get("judged")]
     left = balance()
-    if per_rec is not None:
+    if hist:
+        n = sum(h["judged"] for h in hist)
+        per_rec = sum(price(h["prompt_tokens"], h["completion_tokens"]) for h in hist) / n
         print(f"оценка стоимости: {len(todo)} × ${per_rec:.4f} = ${len(todo) * per_rec:.2f} "
-              f"(по {sum(h['judged'] for h in hist)} оценённым записям прошлых прогонов); остаток ${left}")
+              f"(по {n} оценённым записям прошлых прогонов); остаток ${left}")
     else:
-        print(f"оценка стоимости: прошлых прогонов с замером нет; остаток ${left}")
+        per_rec = None
+        print(f"оценка стоимости: прошлых прогонов нет; остаток ${left}")
     if args.estimate:
         return
     if per_rec is not None and left is not None and len(todo) * per_rec > left:
@@ -207,19 +216,18 @@ def main() -> None:
     out_path.write_text(json.dumps(list(done.values()), ensure_ascii=False, indent=1), encoding="utf-8")
 
     if todo:
-        time.sleep(5)  # остаток на счёте обновляется с небольшой задержкой
-        after = balance()
-        spent = round(left - after, 2) if left is not None and after is not None else None
         judged_now = sum(1 for rec, _ in todo if "diagnosis" in done.get((rec["set"], rec["id"]), {}))
+        spent = round(price(USAGE["prompt"], USAGE["completion"]), 2)
         COSTS.parent.mkdir(exist_ok=True)
         with COSTS.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"when": time.strftime("%Y-%m-%d %H:%M"), "task": f"judge {args.name}"
                                 + (" --full" if args.full else ""), "judged": judged_now,
                                 "calls": USAGE["calls"], "prompt_tokens": USAGE["prompt"],
-                                "completion_tokens": USAGE["completion"], "spent": spent,
-                                "balance_after": after}, ensure_ascii=False) + "\n")
+                                "completion_tokens": USAGE["completion"], "spent_by_tokens": spent,
+                                "balance_before": left}, ensure_ascii=False) + "\n")
         print(f"DeepSeek: запросов {USAGE['calls']}, токенов вход {USAGE['prompt']} / выход "
-              f"{USAGE['completion']}, списано ${spent}, остаток ${after}")
+              f"{USAGE['completion']}, по тарифу ≈ ${spent}; остаток до прогона ${left} "
+              "(списание видно через несколько минут)")
 
     print(f"\n### {args.name}: прокси-судья DeepSeek (0–100)\n")
     print("| набор | язык | записей | оценено | средний балл | диагноз /45 | путь /40 | вопрос /15 | нулей |")
