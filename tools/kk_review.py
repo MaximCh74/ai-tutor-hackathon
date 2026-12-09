@@ -1,6 +1,7 @@
 """Вычитка казахских диагнозов командой: выгрузка шаблонов из открытого train.csv.
 
-  .venv/bin/python tools/kk_review.py export   # -> data/kk_review/вычитка_казахский.txt и templates.json
+  .venv/bin/python tools/kk_review.py export          # -> data/kk_review/вычитка_казахский.txt и templates.json
+  .venv/bin/python tools/kk_review.py check [файл]    # проверить заполненный командой файл, ничего не меняя
 
 Эталонные диагнозы организаторов повторяются: у одной темы и одного типа ошибки формулировка одна,
 меняются только подставленные значения (числа, химический элемент, формула). Шаблон — это
@@ -13,11 +14,14 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from app import guard  # noqa: E402
 OUT = ROOT / "data" / "kk_review"
 TXT = OUT / "вычитка_казахский.txt"
 TAIL = ".,;:!?»)"
@@ -122,5 +126,103 @@ def cmd_export() -> None:
     print("файл:", TXT)
 
 
+def parse_review(path: Path) -> dict[str, dict]:
+    """Блоки «=== 001 ===» из файла вычитки: {номер: {"before": …, "new": …}}. Пустое «СТАЛО» и «ок» —
+    оставить как есть."""
+    parts = re.split(r"^=== *(\d{3}) *=== *$", path.read_text(encoding="utf-8-sig"), flags=re.M)
+    out = {}
+    for num, body in zip(parts[1::2], parts[2::2]):
+        was = re.search(r"^БЫЛО:(.*)$", body, flags=re.M)
+        m = re.search(r"^СТАЛО:(.*)\Z", body, flags=re.M | re.S)
+        new = " ".join(m.group(1).split()) if m else ""
+        if new.lower().strip(" .!") in ("ок", "ok", "ок, как есть", "-", "—", "как есть"):
+            new = ""
+        out[num] = {"before": was.group(1).strip() if was else None, "new": new}
+    return out
+
+
+def _formula_tokens(text: str) -> set[str]:
+    """Обозначения и формулы: слова с латиницей, цифрами или математическими знаками."""
+    return {t.strip(TAIL + "«(") for t in text.split()
+            if re.search(r"[A-Za-z0-9=/^√∫⌊⌈λα₀-₉⁰-⁹²³⁺⁻·]", t) and "{" not in t} - {""}
+
+
+def review_problems(tpl: dict, new: str, rows: list[dict]) -> tuple[list[str], list[str]]:
+    """(ошибки, замечания). С ошибкой вариант в записи не подставляется."""
+    errors, notes = [], []
+    need = set(re.findall(r"\{([A-H])\}", tpl["before"]))
+    have = set(re.findall(r"\{([A-H])\}", new))
+    if need != have:
+        errors.append(f"подстановки: нужны {sorted(need) or 'никакие'}, в варианте {sorted(have) or 'нет'}")
+    if re.search(r"[{}]", re.sub(r"\{[A-H]\}", "", new)):
+        errors.append("лишние фигурные скобки")
+    plain = re.sub(r"\{[A-H]\}", " ", new)
+    if guard.lang_problem(plain, "kk"):
+        errors.append(f"язык: {guard.lang_problem(plain, 'kk')}")
+    old_nums = {n.value for n in guard.numbers_in(re.sub(r"\{[A-H]\}", " ", tpl["before"]))}
+    extra = sorted({str(n.value) for n in guard.numbers_in(plain) if n.value not in old_nums})
+    if extra:
+        errors.append(f"новые числа: {', '.join(extra)}")
+    lost = sorted(_formula_tokens(tpl["before"]) - _formula_tokens(new))
+    if lost:
+        notes.append(f"нет обозначений из эталона: {', '.join(lost)}")
+    if len([x for x in re.split(r"(?<=[.!?])\s+", new) if x]) > 2:
+        notes.append("больше двух предложений")
+    if len(new.split()) > 1.6 * len(tpl["before"].split()) + 3:
+        notes.append(f"длиннее эталона: {len(new.split())} слов против {len(tpl['before'].split())}")
+    if re.search(r"\bсіз", new.lower()):
+        notes.append("обращение на «сіз»")
+    if not errors:
+        leaks = old_leaks = 0
+        for r in rows:
+            values = tpl["slots"][r["ref_diagnosis"].strip()]
+            if guard.leak_reason(fill(new, values), r["correct_answer"], r["task"]):
+                leaks += 1
+                old_leaks += bool(guard.leak_reason(r["ref_diagnosis"], r["correct_answer"], r["task"]))
+        if leaks > old_leaks:
+            errors.append(f"утечка верного ответа в {leaks} из {len(rows)} записей (в эталоне — в {old_leaks})")
+        elif leaks:
+            notes.append(f"число из ответа есть и в эталоне ({leaks} записей)")
+    return errors, notes
+
+
+def cmd_check() -> None:
+    path = Path(sys.argv[2]) if len(sys.argv) > 2 else TXT
+    templates = {t["id"]: t for t in json.loads((OUT / "templates.json").read_text(encoding="utf-8"))}
+    with (ROOT / "data" / "train.csv").open(encoding="utf-8") as f:
+        kk_rows = [r for r in csv.DictReader(f) if r["language"] == "kk"]
+    by_text = defaultdict(list)
+    for r in kk_rows:
+        by_text[r["ref_diagnosis"].strip()].append(r)
+
+    review = parse_review(path)
+    missing = sorted(set(templates) - set(review))
+    good, bad, same, records = [], [], 0, 0
+    for num, item in sorted(review.items()):
+        tpl = templates.get(num)
+        if tpl is None:
+            bad.append((num, ["такого номера нет в выгрузке"], [], item["new"]))
+            continue
+        if not item["new"] or item["new"] == tpl["before"]:
+            same += 1
+            continue
+        rows = [r for text in tpl["slots"] for r in by_text[text]]
+        errors, notes = review_problems(tpl, item["new"], rows)
+        if item["before"] != tpl["before"]:
+            notes.append("строка «БЫЛО» изменена — сверено по номеру блока")
+        (bad if errors else good).append((num, errors, notes, item["new"]))
+        records += 0 if errors else len(rows)
+    print(f"блоков в файле {len(review)}, без изменений {same}, новых вариантов {len(good) + len(bad)}: "
+          f"прошли проверки {len(good)} (записей {records}), с ошибками {len(bad)}")
+    if missing:
+        print("в файле нет блоков:", ", ".join(missing))
+    for title, items in (("НЕ ПРОШЛИ", bad), ("ПРОШЛИ, но с замечаниями", [g for g in good if g[2]])):
+        if items:
+            print(f"\n{title}:")
+        for num, errors, notes, new in items:
+            print(f"  {num} {templates[num]['topic'] if num in templates else ''}: "
+                  f"{'; '.join(errors + notes)}\n      {new}")
+
+
 if __name__ == "__main__":
-    {"export": cmd_export}[sys.argv[1] if len(sys.argv) > 1 else "export"]()
+    {"export": cmd_export, "check": cmd_check}[sys.argv[1] if len(sys.argv) > 1 else "export"]()
