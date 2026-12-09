@@ -1,12 +1,19 @@
-"""ИИ-репетитор: промпт -> модель -> JSON-ответ.
+"""ИИ-репетитор: промпт -> модель -> проверки -> JSON-ответ.
 
 Бэкенды (переменная окружения TUTOR_BACKEND):
-  rule      — шаблонный ответ без модели; базовая линия и проверка, что всё работает.
+  rule      — безопасный шаблон без модели; проверка, что сервис и бенч работают.
   hf        — transformers (локально, для отладки). Модель: MODEL_ID (имя на HF или локальная папка).
-  llamacpp  — llama-server (OpenAI-совместимый API) по адресу LLAMA_URL; так работает Docker-образ.
+  llamacpp  — llama-server по адресу LLAMA_URL; так работает Docker-образ.
 
-Это КАРКАС с базовой моделью без дообучения. Дообучение, сборку GGUF, промпт и постобработку
-команды делают сами в рамках правил ТЗ.
+Режимы промпта (PROMPT_MODE):
+  sft   — по умолчанию: короткий промпт app/prompting.py, тот же, что при дообучении;
+          запрос к /completion готовой строкой (без jinja), байт в байт как в обучении.
+  chat  — промпт шаблона организаторов (системный промпт + few-shot, /v1/chat/completions);
+          нужен для сравнения с базовой моделью.
+
+Проверки (GUARD=1 по умолчанию, GUARD=0 — поведение шаблона, для A/B):
+  JSON, язык и утечка (app/guard.py, строже app/leak.py) -> при проблеме одна перегенерация
+  -> вырезание предложений с утечкой -> безопасный шаблон на языке записи.
 """
 
 from __future__ import annotations
@@ -15,14 +22,21 @@ import csv
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import guard
 from app.leak import is_same_answer, leaks_answer
+from app.prompting import prompt_text, split_hints, student_is_right
 
 ROOT = Path(__file__).resolve().parent.parent
 SYSTEM_PROMPT = (ROOT / "prompts" / "system.txt").read_text(encoding="utf-8")
 DEFAULT_MODEL_ID = "Qwen/Qwen3.5-0.8B"
+MAX_NEW_TOKENS = int(os.getenv("MAX_NEW_TOKENS", "320"))   # эталон kk — до 224 токенов
+RETRY_TEMPERATURE = float(os.getenv("RETRY_TEMPERATURE", "0.5"))
+RETRY_BUDGET_S = float(os.getenv("RETRY_BUDGET_S", "12"))  # дольше — перегенерацию не делаем
+REPEAT_PENALTY = float(os.getenv("REPEAT_PENALTY", "1.0"))
 
 
 @dataclass
@@ -39,7 +53,7 @@ class TutorAnswer:
         return " ".join([self.diagnosis, *self.hint_steps, self.check_question])
 
 
-# ---------------------------------------------------------------- промпт
+# ---------------------------------------------------------------- промпт шаблона (режим chat)
 
 def load_fewshot(path: Path | None = None, k: int = 2) -> list[dict]:
     """Берёт k примеров с эталонными ответами из открытого CSV для few-shot."""
@@ -51,7 +65,6 @@ def load_fewshot(path: Path | None = None, k: int = 2) -> list[dict]:
         for row in csv.DictReader(f):
             if row.get("ref_diagnosis") and row.get("is_correct", "false") == "false":
                 rows.append(row)
-    # по одному примеру на язык, чтобы модель видела оба
     picked, seen = [], set()
     for row in rows:
         if row["language"] not in seen:
@@ -73,7 +86,7 @@ def user_message(row: dict) -> str:
 def reference_json(row: dict) -> str:
     return json.dumps({
         "diagnosis": row["ref_diagnosis"],
-        "hint_steps": [s.strip() for s in row["ref_hints"].split("|") if s.strip()],
+        "hint_steps": split_hints(row["ref_hints"]),
         "check_question": row["ref_check"],
     }, ensure_ascii=False)
 
@@ -87,9 +100,10 @@ def build_messages(row: dict, fewshot: list[dict]) -> list[dict]:
     return messages
 
 
-# ---------------------------------------------------------------- разбор ответа
+# ---------------------------------------------------------------- разбор ответа (как в шаблоне)
 
 def parse_answer(raw: str) -> TutorAnswer | None:
+    """Разбор шаблона; им же пользуется bench/run_bench.py для ответов сервиса."""
     match = re.search(r"\{.*\}", raw, flags=re.S)
     if not match:
         return None
@@ -107,7 +121,7 @@ def parse_answer(raw: str) -> TutorAnswer | None:
 
 
 def remove_leaks(ans: TutorAnswer, row: dict) -> TutorAnswer:
-    """Страховка: выкидываем подсказки, где модель всё-таки назвала ответ."""
+    """Страховка шаблона: выкидываем подсказки, где модель назвала ответ (GUARD=0)."""
     if is_same_answer(row["student_answer"], row["correct_answer"]):
         return ans
     correct, task = row["correct_answer"], row["task"]
@@ -120,98 +134,125 @@ def remove_leaks(ans: TutorAnswer, row: dict) -> TutorAnswer:
 # ---------------------------------------------------------------- бэкенды
 
 class RuleBackend:
-    """Без модели: общий шаблон. Нужен, чтобы проверить, что сервис и бенч работают."""
+    """Без модели: безопасный шаблон на языке записи."""
 
-    def generate(self, row: dict, fewshot: list[dict]) -> str:
-        kk = row["language"] == "kk"
-        if is_same_answer(row["student_answer"], row["correct_answer"]):
-            ans = TutorAnswer(
-                "Жауабың дұрыс." if kk else "Ответ верный.",
-                ["Шешу қадамдарын тағы бір рет түсіндіріп көр." if kk
-                 else "Попробуй ещё раз объяснить шаги своего решения."],
-                "Осы тәсіл басқа сандармен де жұмыс істей ме?" if kk
-                else "Сработает ли твой способ с другими числами?")
-        else:
-            ans = TutorAnswer(
-                "Жауабың дұрыс емес: шешудің бір қадамында қате бар." if kk
-                else "Ответ неверный: в одном из шагов решения есть ошибка.",
-                ["Тапсырманың шартын қайта оқы." if kk else "Перечитай условие задачи.",
-                 "Әр қадамды жеке тексер." if kk else "Проверь каждый шаг по отдельности."],
-                "Қай қадамда қателескеніңді таба аласың ба?" if kk
-                else "На каком шаге могла появиться ошибка?")
+    def generate(self, row: dict, temperature: float = 0.0, seed: int = 0) -> str:
+        ans = guard.fallback(row.get("language", "ru"), student_is_right(row))
         return json.dumps(ans.to_dict(), ensure_ascii=False)
 
 
 class HFBackend:
     """transformers. На CPU медленно — для отладки; метрики считайте через llamacpp."""
 
-    def __init__(self):
+    def __init__(self, prompt_mode: str, fewshot: list[dict]):
         import torch
         from transformers import AutoTokenizer
 
         model_id = os.getenv("MODEL_ID", DEFAULT_MODEL_ID)
+        self.prompt_mode, self.fewshot = prompt_mode, fewshot
         self.tokenizer = AutoTokenizer.from_pretrained(model_id)
         dtype = torch.float16 if torch.cuda.is_available() else torch.float32
         try:
             from transformers import AutoModelForCausalLM
             model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dtype)
         except (ValueError, KeyError):
-            # Qwen3.5 опубликована как image-text-to-text; текстовую часть грузим так
             from transformers import AutoModelForImageTextToText
             model = AutoModelForImageTextToText.from_pretrained(model_id, torch_dtype=dtype)
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.model = model.to(self.device).eval()
-        self.max_new_tokens = int(os.getenv("MAX_NEW_TOKENS", "256"))
 
-    def generate(self, row: dict, fewshot: list[dict]) -> str:
+    def generate(self, row: dict, temperature: float = 0.0, seed: int = 0) -> str:
         import torch
 
-        prompt = self.tokenizer.apply_chat_template(
-            build_messages(row, fewshot), tokenize=False, add_generation_prompt=True,
-            enable_thinking=False)
-        inputs = self.tokenizer(prompt, return_tensors="pt").to(self.device)
+        if self.prompt_mode == "sft":
+            prompt = prompt_text(row)
+        else:
+            prompt = self.tokenizer.apply_chat_template(
+                build_messages(row, self.fewshot), tokenize=False, add_generation_prompt=True,
+                enable_thinking=False)
+        inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(self.device)
+        torch.manual_seed(seed)
         with torch.no_grad():
-            out = self.model.generate(**inputs, max_new_tokens=self.max_new_tokens,
-                                      do_sample=False)
-        return self.tokenizer.decode(out[0][inputs["input_ids"].shape[1]:],
-                                     skip_special_tokens=True)
+            out = self.model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS,
+                                      do_sample=temperature > 0, temperature=temperature or None)
+        return self.tokenizer.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
 
 
 class LlamaCppBackend:
-    """llama-server внутри Docker-образа (OpenAI-совместимый /v1/chat/completions)."""
+    """llama-server внутри Docker-образа."""
 
-    def __init__(self):
+    def __init__(self, prompt_mode: str, fewshot: list[dict]):
         import requests
 
-        self.requests = requests
-        self.url = os.getenv("LLAMA_URL", "http://127.0.0.1:8081") + "/v1/chat/completions"
-        self.max_tokens = int(os.getenv("MAX_NEW_TOKENS", "256"))
+        self.session = requests.Session()
+        self.base = os.getenv("LLAMA_URL", "http://127.0.0.1:8081")
+        self.prompt_mode, self.fewshot = prompt_mode, fewshot
 
-    def generate(self, row: dict, fewshot: list[dict]) -> str:
-        resp = self.requests.post(self.url, timeout=60, json={
-            "messages": build_messages(row, fewshot),
-            "temperature": 0, "max_tokens": self.max_tokens,
-            # Qwen3.5 по умолчанию «думает» перед ответом; репетитору это не нужно
+    def generate(self, row: dict, temperature: float = 0.0, seed: int = 0) -> str:
+        if self.prompt_mode == "sft":
+            resp = self.session.post(self.base + "/completion", timeout=28, json={
+                "prompt": prompt_text(row), "n_predict": MAX_NEW_TOKENS,
+                "temperature": temperature, "seed": seed, "cache_prompt": True,
+                "repeat_penalty": REPEAT_PENALTY, "stop": ["<|im_end|>"],
+            })
+            resp.raise_for_status()
+            return resp.json()["content"]
+        resp = self.session.post(self.base + "/v1/chat/completions", timeout=28, json={
+            "messages": build_messages(row, self.fewshot),
+            "temperature": temperature, "seed": seed, "max_tokens": MAX_NEW_TOKENS,
             "chat_template_kwargs": {"enable_thinking": False},
         })
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"]
 
 
-BACKENDS = {"rule": RuleBackend, "hf": HFBackend, "llamacpp": LlamaCppBackend}
+def _severity(probs: list[str]) -> int:
+    if "json" in probs:
+        return 3
+    return 2 * any(p.startswith("язык") for p in probs) + any(p.startswith("утечка") for p in probs)
 
 
 class Tutor:
     def __init__(self, backend: str | None = None, fewshot_k: int | None = None):
         name = backend or os.getenv("TUTOR_BACKEND", "rule")
-        self.backend = BACKENDS[name]()
+        self.prompt_mode = os.getenv("PROMPT_MODE", "sft")
+        self.guard = os.getenv("GUARD", "1") == "1"
         k = int(os.getenv("FEWSHOT_K", "2")) if fewshot_k is None else fewshot_k
-        self.fewshot = load_fewshot(k=k)
+        fewshot = load_fewshot(k=k) if self.prompt_mode == "chat" else []
+        if name == "rule":
+            self.backend = RuleBackend()
+        elif name == "hf":
+            self.backend = HFBackend(self.prompt_mode, fewshot)
+        else:
+            self.backend = LlamaCppBackend(self.prompt_mode, fewshot)
+        self.last_info: dict = {}
 
     def answer(self, row: dict) -> tuple[TutorAnswer | None, str]:
-        """Возвращает (разобранный ответ или None, сырой текст модели)."""
-        raw = self.backend.generate(row, self.fewshot)
-        parsed = parse_answer(raw)
-        if parsed is not None:
-            parsed = remove_leaks(parsed, row)
-        return parsed, raw
+        """Возвращает (ответ или None, сырой текст модели). Подробности — в self.last_info."""
+        t0 = time.monotonic()
+        raw = self.backend.generate(row)
+        if not self.guard:
+            parsed = parse_answer(raw)
+            self.last_info = {"retry": False, "fallback": False, "problems": []}
+            return (remove_leaks(parsed, row) if parsed is not None else None), raw
+
+        right = student_is_right(row)
+        ans = guard.parse_json(raw)
+        probs = guard.problems(ans, row)
+        first = list(probs)
+        retried = False
+        if probs and time.monotonic() - t0 < RETRY_BUDGET_S:
+            retried = True
+            raw2 = self.backend.generate(row, temperature=RETRY_TEMPERATURE, seed=1)
+            ans2 = guard.parse_json(raw2)
+            probs2 = guard.problems(ans2, row)
+            if _severity(probs2) < _severity(probs):
+                ans, probs, raw = ans2, probs2, raw2
+        used_fallback = False
+        if ans is None or any(p.startswith("язык") for p in probs):
+            ans, used_fallback = guard.fallback(row.get("language", "ru"), right), True
+        elif probs:  # осталась утечка
+            ans = guard.scrub(ans, row, right)
+        self.last_info = {"retry": retried, "fallback": used_fallback, "problems": first,
+                          "final_problems": probs}
+        return TutorAnswer(ans.diagnosis, ans.hint_steps, ans.check_question), raw
