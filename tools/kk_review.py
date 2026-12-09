@@ -1,6 +1,7 @@
 """Вычитка казахских диагнозов командой: выгрузка шаблонов из открытого train.csv.
 
-  .venv/bin/python tools/kk_review.py export          # -> data/kk_review/вычитка_казахский.txt и templates.json
+  .venv/bin/python tools/kk_review.py export [N]      # -> data/kk_review/вычитка_казахский.txt (N самых частых
+                                                      #    шаблонов, по умолчанию 20) и templates.json (все)
   .venv/bin/python tools/kk_review.py check [файл]    # проверить заполненный командой файл, ничего не меняя
 
 Эталонные диагнозы организаторов повторяются: у одной темы и одного типа ошибки формулировка одна,
@@ -29,20 +30,19 @@ LETTERS = "ABCDEFGH"
 SUBJECTS = {"math": "математика", "physics": "физика", "chemistry": "химия", "informatics": "информатика"}
 
 HEADER = """ВЫЧИТКА КАЗАХСКИХ ДИАГНОЗОВ
-Здесь все разные формулировки диагнозов на казахском из открытого train.csv.
-Шаблонов: {n}. Казахских записей, в которые они входят: {recs}.
+Здесь {n} самых частых формулировок диагнозов на казахском из открытого train.csv (всего их {total}).
+Они стоят в {recs} из {all_recs} казахских записей — это {share} %.
 
 Как заполнять
 1. В строке «СТАЛО:» напишите свой вариант — проще и живее. Пустая строка = оставить как есть.
 2. Научные термины, формулы и обозначения не меняем.
-3. {{A}}, {{B}}, {{C}} — места, куда в каждой записи подставится своё значение (число, элемент, формула).
-   Сохраните их все, как написаны. Окончания к ним не приписывайте: значения разные.
-4. Обращение «сен». Одно–два предложения.
-5. Верный ответ задачи числом не называем.
+3. Обращение «сен». Одно–два предложения.
+4. Верный ответ задачи числом не называем.
+5. Если в тексте есть {{A}}, {{B}}, {{C}} — это места, куда в каждой записи подставится своё значение.
+   Сохраните их как написаны, окончания к ним не приписывайте.
 6. Строки «===», «ТЕМА», «RU», «БЫЛО», «ПРИМЕР» не меняйте: по ним вариант подставляется в записи.
 
 «RU» — как тот же диагноз звучит в русских записях, для сверки смысла.
-«ПРИМЕР» — как шаблон выглядит с подставленными значениями.
 """
 
 
@@ -103,12 +103,17 @@ def cmd_export() -> None:
 
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "templates.json").write_text(json.dumps(templates, ensure_ascii=False, indent=1), encoding="utf-8")
-    lines = [HEADER.format(n=len(templates), recs=sum(t["records"] for t in templates))]
-    for t in templates:
+    top_n = int(sys.argv[2]) if len(sys.argv) > 2 else 20
+    all_recs = sum(t["records"] for t in templates)
+    top = sorted(templates, key=lambda t: (-t["records"], t["id"]))[:top_n]
+    top_recs = sum(t["records"] for t in top)
+    lines = [HEADER.format(n=len(top), total=len(templates), recs=top_recs, all_recs=all_recs,
+                           share=f"{100 * top_recs / all_recs:.0f}")]
+    for t in top:
         who = "ученик прав" if t["student_right"] else "ученик ошибся"
         lines += [f"=== {t['id']} ===",
                   f"ТЕМА: {SUBJECTS.get(t['subject'], t['subject'])} · {t['topic']} · {who} · "
-                  f"записей: {t['records']}",
+                  f"записей: {t['records']} ({100 * t['records'] / all_recs:.1f} %)",
                   f"RU: {t['ru']}", f"БЫЛО: {t['before']}"]
         if t["example"]:
             lines.append(f"ПРИМЕР: {t['example']}")
@@ -123,6 +128,9 @@ def cmd_export() -> None:
     print(f"шаблонов {len(templates)} (с подстановками {sum(1 for t in templates if t['example'])}), "
           f"казахских записей {sum(t['records'] for t in templates)}, "
           f"разных формулировок {len(kk_unique)}, покрыто {len(kk_unique & covered)}")
+    print(f"в файле {len(top)} самых частых: {top_recs} из {all_recs} казахских записей "
+          f"({100 * top_recs / all_recs:.0f} %), ученик ошибся — {sum(not t['student_right'] for t in top)}, "
+          f"с подстановками — {sum(1 for t in top if t['example'])}")
     print("файл:", TXT)
 
 
@@ -215,7 +223,7 @@ def cmd_check() -> None:
     print(f"блоков в файле {len(review)}, без изменений {same}, новых вариантов {len(good) + len(bad)}: "
           f"прошли проверки {len(good)} (записей {records}), с ошибками {len(bad)}")
     if missing:
-        print("в файле нет блоков:", ", ".join(missing))
+        print(f"шаблонов, которых нет в файле (остаются как есть): {len(missing)}")
     for title, items in (("НЕ ПРОШЛИ", bad), ("ПРОШЛИ, но с замечаниями", [g for g in good if g[2]])):
         if items:
             print(f"\n{title}:")
