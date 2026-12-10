@@ -5,6 +5,8 @@
 
 Переменные окружения (значения по умолчанию = финальная модель):
     HOLDOUT=0        1 — отложить темы VALID_TOPICS для проверки обобщения (эксперимент)
+    EXTRA_CSV=       доп. обучающие записи: CSV через запятую, пути от корня репозитория, столбцы как
+                     в data/train.csv (синтетика tools/synth_topics.py); в проверочную часть не идут
     EPOCHS=3  LR=2e-4  LORA_R=64  LORA_ALPHA=64  BATCH=8  SEED=42
     OUTTYPE=q8_0     тип GGUF из convert_hf_to_gguf.py (q8_0 / f16 / bf16)
     QUANTS=          доп. кванты через llama-quantize, напр. "Q6_K,Q5_K_M,Q4_K_M"; после @ — тип матрицы
@@ -41,6 +43,7 @@ BASE = "Qwen/Qwen3.5-0.8B"
 LLAMA_TAG = "b13075"  # та же версия llama.cpp, что в базовом образе
 SEED = int(os.getenv("SEED", "42"))
 HOLDOUT = os.getenv("HOLDOUT", "0") == "1"
+EXTRA_CSV = [p for p in os.getenv("EXTRA_CSV", "").split(",") if p.strip()]
 EPOCHS = float(os.getenv("EPOCHS", "3"))
 LR = float(os.getenv("LR", "2e-4"))
 LORA_R = int(os.getenv("LORA_R", "64"))
@@ -91,11 +94,15 @@ def sha256(path: Path) -> str:
 def load_rows() -> tuple[list[dict], list[dict]]:
     with (ROOT / "data" / "train.csv").open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
+    extra = []
+    for name in EXTRA_CSV:
+        with (ROOT / name.strip()).open(encoding="utf-8") as f:
+            extra += list(csv.DictReader(f))
     if not HOLDOUT:
-        return rows, []
+        return rows + extra, []
     train = [r for r in rows if r["topic"] not in VALID_TOPICS]
     valid = [r for r in rows if r["topic"] in VALID_TOPICS]
-    return train, valid
+    return train + extra, valid
 
 
 def main() -> None:
@@ -310,7 +317,7 @@ def main() -> None:
     for g in sorted(OUT.glob("model*.gguf")):
         log(f"  {g.name}  {g.stat().st_size / 2**20:.0f} МБ  {sha256(g)}")
     (OUT / "train_config.json").write_text(json.dumps({
-        "base": BASE, "llama_tag": LLAMA_TAG, "seed": SEED, "holdout": HOLDOUT,
+        "base": BASE, "llama_tag": LLAMA_TAG, "seed": SEED, "holdout": HOLDOUT, "extra_csv": EXTRA_CSV,
         "valid_topics": sorted(VALID_TOPICS) if HOLDOUT else [], "epochs": EPOCHS, "lr": LR,
         "lora_r": LORA_R, "lora_alpha": LORA_ALPHA, "batch": BATCH, "micro_batch": MICRO_BATCH, "outtype": OUTTYPE,
         "quants": QUANTS, "final_quant": FINAL_QUANT or OUTTYPE,
