@@ -1,5 +1,6 @@
 ; Installer for QALQAN Tutor (Inno Setup 6). Built by demo/windows/build.py --installer:
-;   ISCC /DSourceDir=<app folder> /DOutputDir=<out> /DOutputName=<file name> /DIconFile=<icon> installer.iss
+;   ISCC /DSourceDir=<app folder> /DOutputDir=<out> /DOutputName=<file name> /DIconFile=<icon>
+;        /DAppLabel=<release tag> installer.iss
 ; Per-user install: no administrator rights, shortcuts on the desktop and in the Start menu,
 ; removal through Settings > Apps.
 
@@ -12,12 +13,15 @@
 #ifndef OutputName
   #define OutputName "QALQAN-Tutor-windows-x64-setup"
 #endif
+#ifndef AppLabel
+  #define AppLabel "demo"
+#endif
 
 [Setup]
 AppId={{6F2B7C1E-52A4-4E0B-9C3A-7A0D5E7B41C2}
 AppName=QALQAN Tutor
 AppVersion=1.0
-AppVerName=QALQAN Tutor 1.0 (windows-demo-v1)
+AppVerName=QALQAN Tutor 1.0 ({#AppLabel})
 AppPublisher=Cyber QALQAN Systems
 VersionInfoVersion=1.0.0.0
 DefaultDirName={autopf}\QALQAN Tutor

@@ -32,7 +32,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = "QALQAN Tutor"
-VERSION = "windows-demo-v1"
+VERSION = "windows-demo-v2"  # имя тега пре-релиза; build.py сверяет его с тегом сборки
 FROZEN = bool(getattr(sys, "frozen", False))
 WINDOWS = os.name == "nt"
 STARTED = time.perf_counter()

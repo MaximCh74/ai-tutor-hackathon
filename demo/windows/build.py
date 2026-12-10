@@ -102,6 +102,14 @@ def load_launcher():
     return module
 
 
+def check_version() -> None:
+    """Сборка по тегу обязана называть себя этим тегом: подпись версии стоит в README, в свойствах exe
+    и в списке «Приложения». Иначе пре-релиз v2 выходит с надписью «v1» внутри (так и было 10.12.2026)."""
+    tag, version = os.environ.get("GITHUB_REF_NAME", ""), load_launcher().VERSION
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and tag != version:
+        raise SystemExit(f"Сборка по тегу {tag}, а в launcher.py VERSION = {version!r}: поправьте VERSION и переставьте тег")
+
+
 def check_parity() -> None:
     """Windows-версия обязана отвечать как сервис жюри: те же настройки сервиса и флаги llama-server.
     Если Dockerfile, docker/entrypoint.sh или app/ изменились, а launcher.py — нет, сборка падает."""
@@ -185,7 +193,7 @@ VERSION_INFO = """VSVersionInfo(
       StringStruct('InternalName', 'QALQAN Tutor'),
       StringStruct('OriginalFilename', 'QALQAN Tutor.exe'),
       StringStruct('ProductName', 'QALQAN Tutor'),
-      StringStruct('ProductVersion', '1.0 (windows-demo-v1)')])]),
+      StringStruct('ProductVersion', '1.0 (@LABEL@)')])]),
     VarFileInfo([VarStruct('Translation', [1049, 1200])])
   ]
 )
@@ -201,7 +209,8 @@ def freeze(work: Path, dist: Path) -> Path:
     shutil.copy2(ROOT / "demo" / "serve.py", stage / "demo" / "serve.py")
     (stage / "demo" / "__init__.py").write_text("", encoding="utf-8")
     shutil.copy2(HERE / "launcher.py", stage / "qalqan_tutor.py")
-    (work / "version_info.txt").write_text(VERSION_INFO, encoding="utf-8")
+    (work / "version_info.txt").write_text(VERSION_INFO.replace("@LABEL@", load_launcher().VERSION),
+                                           encoding="utf-8")
 
     # данные кладутся так же, как лежат в образе жюри относительно app/: код ищет их от своего файла
     datas = [
@@ -263,7 +272,8 @@ def write_readme(app_dir: Path) -> None:
     peak_line = (f"На проверке программа занимала около {peak / 1024:.1f} ГБ памяти.".replace(".", ",", 1) if peak
                  else "Сколько памяти занимает программа — измеряется при проверке сборки.")
     text = string.Template((HERE / "README_build.txt").read_text(encoding="utf-8")).substitute(
-        peak_line=peak_line, llama_tag=LLAMA_TAG, model_release=MODEL_RELEASE, model_sha=MODEL_SHA256)
+        peak_line=peak_line, llama_tag=LLAMA_TAG, model_release=MODEL_RELEASE, model_sha=MODEL_SHA256,
+        version=load_launcher().VERSION)
     # Блокнот старых Windows 10 читает UTF-8 только с меткой в начале файла
     (app_dir / "README.txt").write_bytes(text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8-sig"))
 
@@ -319,7 +329,8 @@ def make_installer(app_dir: Path, out: Path) -> Path:
         raise SystemExit("Inno Setup не найден (ISCC.exe)")
     say(f"Inno Setup: {iscc}")
     subprocess.run([iscc, "/Qp", f"/DSourceDir={app_dir}", f"/DOutputDir={out}", f"/DOutputName={SETUP_NAME}",
-                    f"/DIconFile={HERE / 'icon.ico'}", str(HERE / "installer.iss")], check=True)
+                    f"/DIconFile={HERE / 'icon.ico'}", f"/DAppLabel={load_launcher().VERSION}",
+                    str(HERE / "installer.iss")], check=True)
     path = out / f"{SETUP_NAME}.exe"
     if not path.exists():
         raise SystemExit(f"Inno Setup не создал {path}")
@@ -348,6 +359,7 @@ def main() -> None:
         sizes["setup_mb"] = round(setup.stat().st_size / 2**20, 1)
         say(f"установщик: {setup.name}, {sizes['setup_mb']} МБ, SHA-256 {sha256(setup)}")
     else:
+        check_version()
         check_parity()
         app_dir = freeze(work, dist)
         llama_files: list[str] = []
