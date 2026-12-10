@@ -7,7 +7,9 @@
     HOLDOUT=0        1 — отложить темы VALID_TOPICS для проверки обобщения (эксперимент)
     EPOCHS=3  LR=2e-4  LORA_R=64  LORA_ALPHA=64  BATCH=8  SEED=42
     OUTTYPE=q8_0     тип GGUF из convert_hf_to_gguf.py (q8_0 / f16 / bf16)
-    QUANTS=          доп. кванты через llama-quantize, напр. "Q6_K,Q5_K_M,Q4_K_M"
+    QUANTS=          доп. кванты через llama-quantize, напр. "Q6_K,Q5_K_M,Q4_K_M"; после @ — тип матрицы
+                     словаря: "Q4_K_M@q4_k" = llama-quantize --token-embedding-type q4_k … Q4_K_M
+    FINAL_QUANT=     какой из квантов становится model.gguf (файл для релиза); пусто — model.gguf = OUTTYPE
     OUT_DIR=/kaggle/working
 
 Почему слияние «вручную»: веса LoRA вливаются прямо в копию исходных safetensors
@@ -53,6 +55,9 @@ CARD_DROP = float(os.getenv("CARD_DROP", "0.15"))
 EVAL_EVERY = int(os.getenv("EVAL_EVERY", "0"))
 OUTTYPE = os.getenv("OUTTYPE", "q8_0")
 QUANTS = [q for q in os.getenv("QUANTS", "").split(",") if q]
+FINAL_QUANT = os.getenv("FINAL_QUANT", "")
+if FINAL_QUANT and FINAL_QUANT not in QUANTS:
+    QUANTS.append(FINAL_QUANT)
 OUT = Path(os.getenv("OUT_DIR", "/kaggle/working"))
 WORK = Path(os.getenv("WORK_DIR", "/kaggle/tmp" if Path("/kaggle").exists() else "/tmp/sft"))
 MAX_STEPS = int(os.getenv("MAX_STEPS", "0"))  # >0 — короткий прогон для проверки кода
@@ -293,8 +298,13 @@ def main() -> None:
         f16 = WORK / "model-f16.gguf"
         sh(f"{sys.executable} {src_dir}/convert_hf_to_gguf.py {dst} --outtype f16 --outfile {f16}")
         for q in QUANTS:
-            out = OUT / f"model-{q}.gguf"
-            sh(f"LD_LIBRARY_PATH={quant.parent} {quant} {f16} {out} {q}")
+            qtype, _, emb = q.partition("@")
+            out = OUT / f"model-{qtype}{'-e' + emb if emb else ''}.gguf"
+            flag = f"--token-embedding-type {emb} " if emb else ""
+            sh(f"LD_LIBRARY_PATH={quant.parent} {quant} {flag}{f16} {out} {qtype}")
+            if q == FINAL_QUANT:  # в релиз идёт этот файл: он и есть model.gguf
+                gguf.rename(OUT / f"model-{OUTTYPE}.gguf")
+                out.rename(gguf)
 
     log("готово. SHA-256:")
     for g in sorted(OUT.glob("model*.gguf")):
@@ -303,7 +313,8 @@ def main() -> None:
         "base": BASE, "llama_tag": LLAMA_TAG, "seed": SEED, "holdout": HOLDOUT,
         "valid_topics": sorted(VALID_TOPICS) if HOLDOUT else [], "epochs": EPOCHS, "lr": LR,
         "lora_r": LORA_R, "lora_alpha": LORA_ALPHA, "batch": BATCH, "micro_batch": MICRO_BATCH, "outtype": OUTTYPE,
-        "quants": QUANTS, "train_records": len(train_rows), "cards": USE_CARDS, "card_drop": CARD_DROP if USE_CARDS else None,
+        "quants": QUANTS, "final_quant": FINAL_QUANT or OUTTYPE,
+        "answer_format": os.getenv("ANSWER_FORMAT", "json") or "json", "train_records": len(train_rows), "cards": USE_CARDS, "card_drop": CARD_DROP if USE_CARDS else None,
         "card_holdout": os.getenv("CARD_HOLDOUT", "0") == "1",
         "versions": {m: __import__(m).__version__ for m in ("torch", "transformers", "peft", "safetensors")},
         "python": sys.version.split()[0],
