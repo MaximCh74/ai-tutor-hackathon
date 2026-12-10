@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>ИИ-репетитор — Cyber QALQAN Systems</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V6M6 11.5 12 5.5l6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.8v5M12 16.3v.1" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.2-5.1M5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h13M12.5 6.5 18 12l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-speed" viewBox="0 0 24 24"><path d="M4.5 16a8 8 0 1 1 15 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="m12 14 3.5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-lang" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 12h17M12 3.5c2.6 2.4 2.6 14.6 0 17M12 3.5c-2.6 2.4-2.6 14.6 0 17" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+</svg>
+
+<div class="app" id="app" data-mode="student">
+
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <path d="M24 4.5 39.5 10v13.6c0 9.6-6.3 16.5-15.5 19.9C14.8 40.1 8.5 33.2 8.5 23.6V10Z" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linejoin="round"/>
+        <circle cx="24" cy="22.5" r="7.2" fill="none" stroke="currentColor" stroke-width="3.2"/>
+        <path d="m28.3 27 4.4 4.6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
+      </svg>
+      <div class="brand-text">
+        <h1 data-t="title">ИИ-репетитор</h1>
+        <p class="brand-sub">Cyber QALQAN Systems</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <p class="model-line" id="model-line" hidden></p>
+      <div class="status" id="status" data-state="ok">
+        <span class="dot" aria-hidden="true"></span><span id="status-text">Офлайн</span>
+      </div>
+    </div>
+  </header>
+
+  <nav class="bar" aria-label="Режим, предмет и язык">
+    <div class="seg seg-mode" id="mode" role="group" aria-label="Режим">
+      <button type="button" data-mode="student" aria-pressed="true" data-t="modeStudent">Ученик</button>
+      <button type="button" data-mode="jury" aria-pressed="false" data-t="modeJury">Жюри</button>
+    </div>
+    <div class="chips" id="subjects" role="group" aria-label="Предмет">
+      <button type="button" data-subject="math" aria-pressed="true" data-t="math">Математика</button>
+      <button type="button" data-subject="physics" aria-pressed="false" data-t="physics">Физика</button>
+      <button type="button" data-subject="chemistry" aria-pressed="false" data-t="chemistry">Химия</button>
+      <button type="button" data-subject="informatics" aria-pressed="false" data-t="informatics">Информатика</button>
+    </div>
+    <div class="seg seg-lang" id="langs" role="group" aria-label="Язык">
+      <button type="button" data-lang="ru" aria-pressed="true">Рус</button>
+      <button type="button" data-lang="kk" aria-pressed="false">Қаз</button>
+    </div>
+  </nav>
+
+  <main class="student" id="student">
+    <div class="feed" id="feed" aria-live="polite"></div>
+    <form class="composer" id="composer" autocomplete="off">
+      <button type="button" class="btn-new" id="new-task">
+        <svg aria-hidden="true"><use href="#i-plus"/></svg><span data-t="newTask">Новая задача</span>
+      </button>
+      <input class="answer" id="answer" type="text" maxlength="200" enterkeyhint="send"
+             placeholder="Твой ответ…" aria-label="Твой ответ">
+      <button type="submit" class="btn-send" id="send" aria-label="Проверить" title="Проверить">
+        <svg aria-hidden="true"><use href="#i-up"/></svg>
+      </button>
+    </form>
+  </main>
+
+  <main class="jury" id="jury" hidden>
+    <div class="jury-inner">
+      <form class="card jury-form" id="jury-form" autocomplete="off">
+        <label class="field">
+          <span data-t="jTask">Условие задачи</span>
+          <textarea id="j-task" rows="3" maxlength="2000" required></textarea>
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span data-t="jCorrect">Верный ответ</span>
+            <input id="j-correct" type="text" maxlength="200" required>
+          </label>
+          <label class="field">
+            <span data-t="jStudent">Ответ ученика</span>
+            <input id="j-student" type="text" maxlength="200" required>
+          </label>
+        </div>
+        <div class="jury-actions">
+          <button type="button" class="btn btn-ghost" id="j-random" data-t="jRandom">Случайный пример</button>
+          <label class="switch">
+            <input type="checkbox" id="j-compare">
+            <span class="track" aria-hidden="true"></span>
+            <span data-t="jCompare">Было / Стало</span>
+          </label>
+          <button type="submit" class="btn btn-primary" id="j-ask" data-t="jAsk">Спросить репетитора</button>
+        </div>
+      </form>
+      <div class="results" id="j-results" aria-live="polite"></div>
+    </div>
+  </main>
+
+</div>
+</body>
+</html>
