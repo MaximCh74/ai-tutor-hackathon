@@ -80,6 +80,17 @@ def ask(system: str, user: str, temperature: float, as_json: bool) -> str:
     raise RuntimeError("DeepSeek не ответил")
 
 
+def balance() -> float | None:
+    """Остаток на счёте DeepSeek: расход по токенам занижает (рассуждения), верим балансу."""
+    try:
+        key = (Path.home() / ".config" / "ai-tutor" / "deepseek_key").read_text().strip()
+        r = requests.get("https://api.deepseek.com/user/balance", timeout=30,
+                         headers={"Authorization": f"Bearer {key}"})
+        return float(r.json()["balance_infos"][0]["total_balance"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def spent() -> float:
     return (USAGE["prompt"] * PRICE_IN + USAGE["completion"] * PRICE_OUT) / 1e6
 
@@ -329,13 +340,14 @@ def main() -> None:
     calls = len(topics) * (1 + N_VARIANTS * len(PER_VARIANT))
     if args.estimate:
         print(f"тем {len(topics)}, записей до {len(topics) * N_VARIANTS * per_variant}, запросов около {calls}; "
-              f"оценка ${calls * 0.011:.2f} (≈ $0,011 за запрос с рассуждением, по журналу судьи)")
+              f"оценка ${len(topics) * 0.21:.2f} (≈ $0,21 за тему по балансу опыта holdout5); остаток ${balance()}")
         return
 
     work = ROOT / "internal" / "synth" / args.name
     work.mkdir(parents=True, exist_ok=True)
     GEN_DIR.mkdir(parents=True, exist_ok=True)
     rows = train_rows()
+    before = balance()
     lens = sorted(len(" ".join([r["ref_diagnosis"], r["ref_hints"].replace(" | ", " "), r["ref_check"]])) for r in rows)
     max_len = lens[-1]
     log: list[str] = []
@@ -423,7 +435,8 @@ def main() -> None:
             f.write(json.dumps({"when": time.strftime("%Y-%m-%d %H:%M"), "task": f"synth {args.name}",
                                 "calls": USAGE["calls"], "prompt_tokens": USAGE["prompt"],
                                 "completion_tokens": USAGE["completion"],
-                                "spent_by_tokens": round(spent(), 2)}, ensure_ascii=False) + "\n")
+                                "spent_by_tokens": round(spent(), 2), "balance_before": before,
+                                "balance_after": balance()}, ensure_ascii=False) + "\n")
     print(f"{out_csv.relative_to(ROOT)}: {len(out_rows)} записей; отчёт internal/synth/{args.name}/report.md; "
           f"запросов {USAGE['calls']}, ≈ ${spent():.2f}")
 
