@@ -10,6 +10,9 @@ Claude ни задач, ни разборов не пишет. Реальные 
 
   .venv/bin/python tools/synth_topics.py holdout5 --topics holdout          # всё по шагам, с кэшем
   .venv/bin/python tools/synth_topics.py holdout5 --topics holdout --estimate
+  # полный заход по соседним темам справочника: по N тем на предмет, 2 вида ошибки на тему,
+  # все разборы темы одним запросом (дешевле); --limit K — только первые K тем (замер цены)
+  .venv/bin/python tools/synth_topics.py neighbors --topics new:10 --variants 2 --explain topic
 
 Результат: data/synth/<имя>.csv (столбцы как в data/train.csv), генераторы — data/synth/generators/.
 Промежуточное и отчёт — internal/synth/<имя>/. Расход — в internal/deepseek_costs.jsonl.
@@ -112,8 +115,38 @@ def topic_list(spec: str) -> list[dict]:
     meta = {r["topic"]: (r["subject"], r["level"]) for r in rows}
     if spec == "holdout":
         return [{"topic": t, "subject": meta[t][0], "level": meta[t][1]} for t in HOLDOUT]
+    if spec.startswith("new:"):
+        return new_topics(int(spec.split(":")[1]), meta)
     items = json.loads(Path(spec).read_text(encoding="utf-8"))  # [{"topic","subject","level"}, ...]
     return [t for t in items if t["topic"] not in meta]
+
+
+def new_topics(per_subject: int, meta: dict) -> list[dict]:
+    """Соседние темы справочника (source == "new"), поровну на предмет, по кругу по предметам.
+
+    Внутри предмета школьные и вузовские темы чередуются в той же доле, что у тем train.csv
+    (физика почти вся школьная, информатика и математика — пополам). Порядок не зависит от
+    per_subject: список для new:5 — начало списка для new:10.
+    """
+    cards = json.loads((ROOT / "data" / "cards" / "cards.json").read_text(encoding="utf-8"))
+    school = "старшая школа"
+    order: dict[str, list[dict]] = {}
+    for subject in sorted({c["subject"] for c in cards}):
+        levels = [lv for s, lv in meta.values() if s == subject]
+        share = levels.count(school) / max(1, len(levels))
+        pool = [c for c in cards if c["source"] == "new" and c["subject"] == subject and c["topic_ru"] not in meta]
+        a = [c for c in pool if c["level"] == school]
+        b = [c for c in pool if c["level"] != school]
+        picked, n_school = [], 0
+        while a or b:
+            take_school = bool(a) and (not b or n_school <= share * len(picked))
+            picked.append((a if take_school else b).pop(0))
+            n_school += take_school
+        order[subject] = [{"topic": c["topic_ru"], "subject": subject, "level": c["level"]} for c in picked]
+    out = []
+    for i in range(per_subject):
+        out += [order[s][i] for s in sorted(order) if i < len(order[s])]
+    return out
 
 
 # ---------- генераторы ----------
@@ -242,6 +275,8 @@ def make_generator(t: dict, need: int, seed: int, log: list[str]) -> list[dict] 
                 variants = run_generator(path, need, seed)
                 if len(variants) != N_VARIANTS:
                     prob = f"вариантов {len(variants)}"
+                elif len({v["error_type"] for v in variants}) != len(variants):
+                    prob = "одинаковые error_type у разных вариантов"
                 else:
                     prob = next((p for p in (variant_problem(v, need) for v in variants) if p), None)
             except Exception as exc:  # noqa: BLE001
@@ -304,6 +339,44 @@ def explain_prompt(t: dict, v: dict, it: dict, lang: str, right: bool, rows: lis
             'Формат: {"diagnosis": "", "hint_steps": [], "check_question": ""}')
 
 
+def explain_prompt_topic(t: dict, todo: list[tuple], rows: list[dict], notes: dict) -> str:
+    """Один запрос на тему: разборы сразу для всех записей-образцов (вид ошибки × язык × верно/неверно).
+
+    todo — [(номер, (вариант, язык, верно, записи))]; правила те же, что в explain_prompt.
+    """
+    parts = ["Примеры эталонных разборов по другим темам. Пиши в точности в том же стиле, тоне и объёме."]
+    for lang, right in sorted({(g[1], g[2]) for _, g in todo}, key=lambda x: (x[0] != "ru", x[1])):
+        parts.append(f"--- Примеры: язык {LANG_NAME[lang]}, ответ ученика {'верный' if right else 'неверный'} ---\n"
+                     + shots(rows, lang, right, t["subject"], 2 if right else 3))
+    parts.append(f"Теперь тема «{t['topic']}». Нужен отдельный разбор для каждой из {len(todo)} записей ниже.")
+    for i, (v, lang, right, items) in todo:
+        it = items[0]
+        student = it["correct_answer"] if right else it["student_answer"]
+        rec = (f"Запись r{i + 1}. Язык: {LANG_NAME[lang]}.\nЗадача: {it['task_' + lang]}\n"
+               f"Верный ответ: {it['correct_answer']}\nОтвет ученика: {student} ({'верный' if right else 'неверный'})")
+        if not right:
+            rec += f"\nЧто сделал ученик (из генератора задачи): {v['error_ru']}"
+        if i in notes:
+            rec += f"\nПредыдущий разбор этой записи не прошёл проверку ({notes[i]}). Напиши заново и исправь это."
+        parts.append(rec)
+    parts.append(
+        "Правила:\n"
+        "- язык разбора — язык записи; в русских записях обращение на «ты», в казахских — на «сен»;\n"
+        "- если ответ ученика неверный: diagnosis — одно предложение, что именно ученик сделал не так; "
+        "hint_steps — ровно 3 шага: первый — правило или формула, остальные — что сделать; "
+        "check_question — один вопрос, который помогает ученику самому заметить ошибку;\n"
+        "- если ответ ученика верный: diagnosis начинается со слова «Верно:» (в казахских записях — «Дұрыс:»), "
+        "одно предложение — почему подход ученика верный; hint_steps — ровно 2 коротких факта по теме, "
+        "которые полезно помнить; check_question — один вопрос на соседний случай по той же теме;\n"
+        "- верный ответ задачи не называй ни числом, ни словами;\n"
+        "- не используй числа из условия и не проводи вычислений: разбор должен подходить к любой "
+        "задаче этого вида с другими числами;\n"
+        "- каждое поле — одна строка, без переводов строк; знак «|» — только внутри формул, без пробелов вокруг.\n"
+        'Формат: JSON-объект, ключи — номера записей: {"r1": {"diagnosis": "", "hint_steps": [], '
+        '"check_question": ""}, "r2": {...}, ...}')
+    return "\n\n".join(parts)
+
+
 def record_problem(row: dict, max_len: int) -> str | None:
     """Проверки одной готовой записи: число шагов, формат строк, длина, язык, утечка."""
     right = row["is_correct"] == "true"
@@ -333,14 +406,28 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--estimate", action="store_true")
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--variants", type=int, default=3, help="видов ошибки на тему")
+    ap.add_argument("--explain", choices=["group", "topic"], default="group",
+                    help="group — запрос на каждую группу записей (как в опыте holdout5); "
+                         "topic — один запрос на тему для всех разборов")
+    ap.add_argument("--limit", type=int, default=0, help="только первые K тем списка")
+    ap.add_argument("--per-topic", type=float, default=0.0, help="цена темы по балансу, для --estimate")
     args = ap.parse_args()
 
+    global N_VARIANTS
+    N_VARIANTS = args.variants
     topics = topic_list(args.topics)
+    if args.limit:
+        topics = topics[:args.limit]
     per_variant = sum(PER_VARIANT.values())
-    calls = len(topics) * (1 + N_VARIANTS * len(PER_VARIANT))
+    calls = len(topics) * (1 + (N_VARIANTS * len(PER_VARIANT) if args.explain == "group" else 1))
     if args.estimate:
+        price = args.per_topic or (0.21 if args.explain == "group" and N_VARIANTS == 3 else 0.0)
         print(f"тем {len(topics)}, записей до {len(topics) * N_VARIANTS * per_variant}, запросов около {calls}; "
-              f"оценка ${len(topics) * 0.21:.2f} (≈ $0,21 за тему по балансу опыта holdout5); остаток ${balance()}")
+              + (f"оценка ${len(topics) * price:.2f} (${price:.3f} за тему по балансу); " if price else
+                 "цена темы не измерена (--per-topic); ") + f"остаток ${balance()}")
+        for t in topics:
+            print(f"  {t['subject']:<12} {t['level']:<14} {t['topic']}")
         return
 
     work = ROOT / "internal" / "synth" / args.name
@@ -354,7 +441,11 @@ def main() -> None:
 
     # 1. генераторы и задачи (ответы считает код генератора, в контейнере без сети)
     def gen_one(t: dict) -> tuple[dict, list[dict] | None]:
-        return t, make_generator(t, per_variant, args.seed, log)
+        try:
+            return t, make_generator(t, per_variant, args.seed, log)
+        except Exception as exc:  # noqa: BLE001 — одна тема не должна ронять весь прогон
+            log.append(f"{t['topic']}: генератор не получен — {exc}")
+            return t, None
 
     with ThreadPoolExecutor(args.workers) as ex:
         generated = list(ex.map(gen_one, topics))
@@ -385,6 +476,50 @@ def main() -> None:
                 "ref_check": str(exp.get("check_question", "")).strip()})
         return out
 
+    def save_cache() -> None:  # после каждого ответа: оплаченное не теряется при сбое
+        with LOCK:
+            cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def explain_topic(tv: tuple) -> tuple[list[dict], list[str]]:
+        """Все разборы темы одним запросом; повтор — только для записей, не прошедших проверку."""
+        t, variants = tv
+        mine = [g for g in groups if g[0] is t]
+        keys = [f"{t['topic']}|{v['error_type']}|{lang}|{int(right)}" for _, v, lang, right, _ in mine]
+        notes: dict[int, str] = {}
+        good_rows: dict[int, list[dict]] = {}
+        dropped: list[str] = []
+        pending = list(range(len(mine)))
+        for attempt in range(3):
+            need = [i for i in pending if keys[i] not in cache or attempt]
+            if need:
+                try:
+                    data = json.loads(ask(EXP_SYSTEM, explain_prompt_topic(
+                        t, [(i, mine[i][1:]) for i in need], rows, notes), 0.3, as_json=True))
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  {t['topic']}: разборы не получены — {type(exc).__name__}", file=sys.stderr)
+                    data = {}
+                for i in need:
+                    got = data.get(f"r{i + 1}") if isinstance(data, dict) else None
+                    cache[keys[i]] = got if isinstance(got, dict) else {}
+                save_cache()
+            still = []
+            for i in pending:
+                _, v, lang, right, items = mine[i]
+                made = build_rows(t, v, lang, right, items, cache[keys[i]])
+                probs = [record_problem(r, max_len) for r in made]
+                good = [r for r, p in zip(made, probs) if not p]
+                if probs[0] is None and len(good) * 2 >= len(made):
+                    good_rows[i] = good
+                    dropped += [f"{keys[i]}: запись отброшена — {p}" for p in probs if p]
+                else:
+                    notes[i] = next(p for p in probs if p)
+                    still.append(i)
+            pending = still
+            if not pending:
+                break
+        dropped += [f"{keys[i]}: группа отброшена — {notes[i]}" for i in pending]
+        return [r for i in sorted(good_rows) for r in good_rows[i]], dropped
+
     def explain_one(g: tuple) -> tuple[list[dict], list[str]]:
         t, v, lang, right, items = g
         key = f"{t['topic']}|{v['error_type']}|{lang}|{int(right)}"
@@ -396,6 +531,7 @@ def main() -> None:
                     cache[key] = json.loads(raw)
                 except json.JSONDecodeError:
                     cache[key] = {}
+                save_cache()
             made = build_rows(t, v, lang, right, items, cache[key])
             probs = [record_problem(r, max_len) for r in made]
             good = [r for r, p in zip(made, probs) if not p]
@@ -407,7 +543,10 @@ def main() -> None:
         return [], [f"{key}: группа отброшена — {first}"]
 
     with ThreadPoolExecutor(args.workers) as ex:
-        results = list(ex.map(explain_one, groups))
+        if args.explain == "topic":
+            results = list(ex.map(explain_topic, [(t, v) for t, v in generated if v]))
+        else:
+            results = list(ex.map(explain_one, groups))
     cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
 
     # 3. сборка CSV и отчёт
@@ -428,7 +567,9 @@ def main() -> None:
             k = sum(1 for r in out_rows if r["topic"] == t["topic"] and r["error_type"] == v["error_type"])
             rep.append(f"- `{v['error_type']}` ({k} с ошибкой): {v['error_ru']}")
     rep += ["", "## Журнал проверок", *[f"- {x}" for x in log], *[f"- {d}" for _, dr in results for d in dr]]
-    rep += ["", f"Запросов {USAGE['calls']}, токенов {USAGE['prompt']} + {USAGE['completion']}, ≈ ${spent():.2f}"]
+    after = balance()
+    rep += ["", f"Запросов {USAGE['calls']}, токенов {USAGE['prompt']} + {USAGE['completion']}, ≈ ${spent():.2f} по токенам; "
+                f"остаток на счёте до {before}, после {after}"]
     (work / "report.md").write_text("\n".join(rep) + "\n", encoding="utf-8")
     if USAGE["calls"]:
         with COSTS.open("a", encoding="utf-8") as f:
@@ -436,7 +577,7 @@ def main() -> None:
                                 "calls": USAGE["calls"], "prompt_tokens": USAGE["prompt"],
                                 "completion_tokens": USAGE["completion"],
                                 "spent_by_tokens": round(spent(), 2), "balance_before": before,
-                                "balance_after": balance()}, ensure_ascii=False) + "\n")
+                                "balance_after": after}, ensure_ascii=False) + "\n")
     print(f"{out_csv.relative_to(ROOT)}: {len(out_rows)} записей; отчёт internal/synth/{args.name}/report.md; "
           f"запросов {USAGE['calls']}, ≈ ${spent():.2f}")
 
