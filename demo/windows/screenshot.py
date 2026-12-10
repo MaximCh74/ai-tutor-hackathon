@@ -9,7 +9,10 @@
      сценарий, а не человек; сама страница, сервис и модель — настоящие, из сборки);
   3. в режиме «Ученик» находит заданную задачу кнопкой «Новая задача», вводит неверный ответ ученика
      из data/check.csv и ждёт ответа модели;
-  4. сохраняет снимок страницы и снимок всего рабочего стола (окно программы — поверх, рядом с браузером).
+  4. сохраняет снимки: page-* — страница, desktop-* — весь рабочий стол (окно программы рядом с браузером),
+     windows-* — тот же рабочий стол без панели задач.
+На время снимка сворачивает чужие окна и прячет значки рабочего стола; браузеру задаёт русский язык
+и отключает предложение перевести страницу.
 
 Windows (в Actions, после проверки zip):
   python demo/windows/screenshot.py --app-dir "…\\QALQAN Tutor" --out build/windows/screens
@@ -40,8 +43,21 @@ USER32 = (
     '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, '
     'int cx, int cy, uint flags); '
     '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); '
+    '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name); '
+    '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, '
+    'IntPtr after, string cls, string name); '
+    '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd); '
+    '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); '
+    '[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, '
+    'UIntPtr extra); '
     "[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }'\n"
 )
+# настройки чистого профиля браузера: русский и казахский — «свои» языки, перевод страниц не предлагать
+BROWSER_PREFS = {
+    "translate": {"enabled": False},
+    "translate_blocked_languages": ["ru", "kk"],
+    "intl": {"accept_languages": "ru-RU,ru,kk-KZ,kk,en-US,en", "selected_languages": "ru-RU,ru,kk-KZ,kk,en-US,en"},
+}
 
 
 def note(text: str) -> None:
@@ -108,13 +124,45 @@ def launcher_size(pid: int) -> tuple[int, int]:
     return place_launcher(pid, 0, 0) or (470, 190)
 
 
-def grab_desktop(path: Path) -> bool:
+def desktop_icons(show: bool) -> None:
+    """Значки рабочего стола (на машине сборки их десяток) — спрятать на время снимка и вернуть."""
+    run_ps(USER32 + f"""
+$none = [NullString]::Value
+$zero = [IntPtr]::Zero
+$view = [Win.U]::FindWindowEx([Win.U]::FindWindow("Progman", $none), $zero, "SHELLDLL_DefView", $none)
+$w = $zero
+while ($view -eq $zero) {{
+  $w = [Win.U]::FindWindowEx($zero, $w, "WorkerW", $none)
+  if ($w -eq $zero) {{ break }}
+  $view = [Win.U]::FindWindowEx($w, $zero, "SHELLDLL_DefView", $none)
+}}
+if ($view -ne $zero) {{
+  [void][Win.U]::ShowWindow([Win.U]::FindWindowEx($view, $zero, "SysListView32", $none), {5 if show else 0})
+}}
+""")
+
+
+def click_at(x: int, y: int) -> None:
+    """Настоящий щелчок мышью: переводит ввод из адресной строки браузера на страницу."""
+    run_ps(USER32 + f"""
+[void][Win.U]::SetCursorPos({x}, {y})
+Start-Sleep -Milliseconds 150
+[Win.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+[Win.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+""")
+    time.sleep(0.4)
+
+
+def grab_desktop(path: Path, height: int | None = None) -> bool:
+    """Снимок экрана: целиком или только верхняя часть высотой height (без панели задач)."""
     res = run_ps(f"""
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+$h = {height or 0}
+if ($h -le 0 -or $h -gt $b.Height) {{ $h = $b.Height }}
+$bmp = New-Object System.Drawing.Bitmap $b.Width, $h
 $g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, (New-Object System.Drawing.Size $b.Width, $h))
 $bmp.Save({quote(path)}, [System.Drawing.Imaging.ImageFormat]::Png)
 $g.Dispose(); $bmp.Dispose()
 """)
@@ -236,6 +284,8 @@ def main() -> int:
         command = [str(args.app_dir.resolve() / f"{APP_NAME}.exe")]
     desktop = WINDOWS and not args.headless
     screen = prepare_desktop() if desktop else (1440, 900)
+    if desktop:
+        desktop_icons(False)
     info["screen"] = list(screen)
     note(f"экран {screen[0]}×{screen[1]}")
 
@@ -253,7 +303,7 @@ def main() -> int:
         width, height = screen
         lw, lh = launcher_size(proc.pid) if desktop and state.get("window") else (470, 190)
         if width >= 1600:
-            bx, by, bw, bh = 40, 28, width - lw - 120, height - TASKBAR - 56
+            bx, by, bw, bh = 40, 28, width - lw - 120, height - TASKBAR - 100
             lx, ly = bx + bw + 20, by + 90
         else:
             bx, by, bw, bh = 0, 0, width, height - TASKBAR
@@ -262,12 +312,14 @@ def main() -> int:
             place_launcher(proc.pid, lx, ly)
 
         with tempfile.TemporaryDirectory(prefix="qalqan-edge-") as profile, sync_playwright() as p:
+            (Path(profile) / "Default").mkdir()
+            (Path(profile) / "Default" / "Preferences").write_text(json.dumps(BROWSER_PREFS), encoding="utf-8")
             context = p.chromium.launch_persistent_context(
                 profile, channel=args.channel, headless=args.headless,
                 no_viewport=not args.headless, viewport={"width": 1340, "height": 900} if args.headless else None,
                 locale="ru-RU", chromium_sandbox=True, ignore_default_args=["--enable-automation"],
                 args=[f"--window-position={bx},{by}", f"--window-size={bw},{bh}", "--no-first-run",
-                      "--no-default-browser-check", "--hide-crash-restore-bubble"])
+                      "--no-default-browser-check", "--hide-crash-restore-bubble", "--lang=ru"])
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(state["page_url"])
             page.locator("#feed .row.tutor").first.wait_for(state="visible", timeout=30_000)
@@ -279,6 +331,7 @@ def main() -> int:
                         "left": bx, "top": by, "width": bw, "height": bh, "windowState": "normal"}})
                 except Exception as exc:  # noqa: BLE001 — размер окна из аргументов запуска тоже годится
                     note(f"границы окна браузера через CDP не заданы: {exc}")
+                click_at(bx + 70, by + min(600, bh - 120))  # пустое поле страницы слева от ленты
             info["page_title"] = page.title()
 
             for row in picked:
@@ -297,6 +350,9 @@ def main() -> int:
                         time.sleep(0.5)
                         if grab_desktop(out / f"desktop-{name}.png"):
                             shot["desktop"] = f"desktop-{name}.png"
+                        # то же без панели задач и подписи системы в углу — удобнее ставить на слайд
+                        if grab_desktop(out / f"windows-{name}.png", by + bh + 16):
+                            shot["windows"] = f"windows-{name}.png"
                     note(f"задача {row['id']} ({row['language']}): ответ за {reply.get('seconds')} с, снимки готовы")
                 except Exception as exc:  # noqa: BLE001 — один неудачный снимок не отменяет остальные
                     failed += 1
@@ -312,6 +368,8 @@ def main() -> int:
             context.close()
     finally:
         stop(proc, state)
+        if desktop:
+            desktop_icons(True)
         (out / "info.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     return 1 if failed or not info["shots"] else 0
 

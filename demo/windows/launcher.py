@@ -479,6 +479,7 @@ def run_window(tutor: Tutor, logs: Path) -> bool:
     font = "Segoe UI" if WINDOWS else "TkDefaultFont"
     frame = tk.Frame(root, bg=BG, padx=24, pady=20)
     frame.pack(fill="both", expand=True)
+    tk.Frame(frame, width=422, height=1, bg=BG).pack()  # распорка: окно не уже 470
     tk.Label(frame, text="ИИ-репетитор", bg=BG, fg=INK, font=(font, 16, "bold"), anchor="w").pack(fill="x")
     text = tk.StringVar(value="Запускаю модель… Обычно это занимает до минуты.")
     tk.Label(frame, textvariable=text, bg=BG, fg=INK, font=(font, 11), anchor="w", justify="left",
@@ -503,9 +504,10 @@ def run_window(tutor: Tutor, logs: Path) -> bool:
              ).pack(fill="x", pady=(16, 0))
     root.protocol("WM_DELETE_WINDOW", close)
     root.update_idletasks()
-    width, height = max(root.winfo_reqwidth(), 470), root.winfo_reqheight()
-    root.geometry(f"{width}x{height}+{(root.winfo_screenwidth() - width) // 2}"
-                  f"+{(root.winfo_screenheight() - height) // 3}")
+    width, height = root.winfo_reqwidth(), root.winfo_reqheight()
+    # задаём только место: размер окно подбирает само. С жёсткой высотой нижняя строка обрезалась,
+    # когда текст состояния становился двухстрочным («Репетитор работает. / Страница: …»)
+    root.geometry(f"+{(root.winfo_screenwidth() - width) // 2}+{(root.winfo_screenheight() - height) // 3}")
 
     shown = {"status": ""}
 
