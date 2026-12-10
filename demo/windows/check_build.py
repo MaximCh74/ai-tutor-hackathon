@@ -270,6 +270,18 @@ def compare_with_jury(report: Report) -> None:
                      True if len(same) == len(got) else None, f"{len(same)} из {len(got)}")
 
 
+def wrong_answer(row: dict) -> str:
+    """Заведомо неверный ответ ученика: из записи, а если там ученик прав — искажённый верный.
+
+    Просто дописать ноль нельзя: «0,234» и «0,2340» — одно число, сервис справедливо скажет «верно».
+    """
+    correct = row["correct_answer"]
+    for candidate in (row["student_answer"], "9" + correct, correct + "9", "0", "1"):
+        if candidate.strip() and not is_same_answer(candidate, correct):
+            return candidate
+    raise ValueError(f"не удалось составить неверный ответ для записи {row['id']}")
+
+
 def check_page(report: Report, page: str, rows: list[dict], quick: bool) -> None:
     by_id = {r["id"]: r for r in rows}
     try:
@@ -293,9 +305,7 @@ def check_page(report: Report, page: str, rows: list[dict], quick: bool) -> None
         row = by_id[task["id"]]
         report.check("режим ученика: задача без верного ответа", set(task) == {"id", "subject", "language", "task"},
                      f"поля: {sorted(task)}")
-        wrong = row["student_answer"]
-        if is_same_answer(wrong, row["correct_answer"]):
-            wrong = row["correct_answer"] + "0"   # в записи ученик прав — берём заведомо неверный
+        wrong = wrong_answer(row)
         seconds, out = post_json(page + "/api/student/check", {"id": task["id"], "answer": wrong}, 150)
         leak = guard.leak_problem(text_of(out), {**row, "student_answer": wrong})
         report.data["student_check"] = {"id": task["id"], "seconds": round(seconds, 2), "answer": out}
