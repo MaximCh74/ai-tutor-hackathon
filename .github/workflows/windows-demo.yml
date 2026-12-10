@@ -73,6 +73,25 @@ jobs:
       - name: Проверка установщика
         run: python demo/windows/check_build.py --installer build/windows/QALQAN-Tutor-windows-x64-setup.exe --out build/windows/check-setup --quick
 
+      # Картинка для слайда, не проверка: если снимок не получился, сборка остаётся зелёной.
+      # Программа из распакованного zip, страница в Microsoft Edge; кликает и печатает сценарий (Playwright).
+      - name: Снимок экрана для слайда
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.65.3
+          $dest = Join-Path $env:RUNNER_TEMP "Школа №5"
+          python demo/windows/screenshot.py --app-dir (Join-Path $dest "QALQAN Tutor") --out build/windows/screens
+
+      - name: Снимки экрана
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-screens
+          path: build/windows/screens/
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Итог проверки
         if: always()
         run: |
