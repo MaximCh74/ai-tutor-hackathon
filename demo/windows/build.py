@@ -260,7 +260,7 @@ def add_llama(app_dir: Path, llama_zip: Path, license_file: Path | None, work: P
 def write_readme(app_dir: Path) -> None:
     measured = json.loads((HERE / "measured.json").read_text(encoding="utf-8"))
     peak = measured.get("peak_mb")
-    peak_line = (f"На проверке программа занимала до {peak} МБ памяти." if peak
+    peak_line = (f"На проверке программа занимала около {peak / 1024:.1f} ГБ памяти.".replace(".", ",", 1) if peak
                  else "Сколько памяти занимает программа — измеряется при проверке сборки.")
     text = string.Template((HERE / "README_build.txt").read_text(encoding="utf-8")).substitute(
         peak_line=peak_line, llama_tag=LLAMA_TAG, model_release=MODEL_RELEASE, model_sha=MODEL_SHA256)

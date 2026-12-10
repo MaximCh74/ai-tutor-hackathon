@@ -1,4 +1,17 @@
 {
- "peak_mb": null,
- "note": "Числа из проверки сборки в GitHub Actions (windows-latest); peak_mb попадает в README.txt сборки."
+ "peak_mb": 1112,
+ "note": "Числа из проверки сборки в GitHub Actions (windows-latest, 4 ядра), прогон 48523406487 от 10.12.2026; peak_mb попадает в README.txt сборки.",
+ "ready_s": 3.4,
+ "answers_s": [
+  3.06,
+  1.35,
+  3.31,
+  2.73
+ ],
+ "tokens_per_s": 47.3,
+ "llama_server_peak_mb": 965,
+ "launcher_peak_mb": 147,
+ "folder_mb": 554.4,
+ "zip_mb": 484.1,
+ "setup_mb": 482.4
 }

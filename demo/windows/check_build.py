@@ -254,6 +254,22 @@ def ask_service(report: Report, service: str, row: dict, limit: float, allow_tem
     report.check(name, not problems, f"{seconds:.1f} с" + ("; " + "; ".join(problems) if problems else ""))
 
 
+def compare_with_jury(report: Report) -> None:
+    """Те же ли ответы, что у сервиса жюри: сравнение с ответами контейнера (jury_answers.json).
+    Дословное совпадение — доказательство, что промпт, карточки, защита и модель те же. Отличие в
+    тексте не ошибка сборки: другой процессор считает чуть иначе, — но в отчёте оно будет видно."""
+    path = HERE / "jury_answers.json"
+    if not path.exists() or report.data.get("dev"):
+        return
+    reference = json.loads(path.read_text(encoding="utf-8"))["answers"]
+    got = {r["id"]: r["answer"] for r in report.data["requests"] if r["id"] in reference}
+    same = [i for i, answer in got.items() if answer == reference[i]]
+    report.data["jury_parity"] = {"compared": len(got), "same": len(same)}
+    if got:
+        report.check("ответы дословно совпали с ответами сервиса жюри (контейнер Linux)",
+                     True if len(same) == len(got) else None, f"{len(same)} из {len(got)}")
+
+
 def check_page(report: Report, page: str, rows: list[dict], quick: bool) -> None:
     by_id = {r["id"]: r for r in rows}
     try:
@@ -369,6 +385,8 @@ def write_report(report: Report, out: Path) -> None:
                      f"{p['WorkingSet64'] / 2**20:.0f} / {p['PeakWorkingSet64'] / 2**20:.0f} МБ |")
     if d.get("peak_mb"):
         lines.append(f"| Пик памяти программы целиком | {d['peak_mb']} МБ |")
+    if d.get("jury_parity"):
+        lines.append(f"| Ответы дословно как у сервиса жюри | {d['jury_parity']['same']} из {d['jury_parity']['compared']} |")
     iso = d.get("isolation")
     if iso:
         lines.append(f"| Выход в сеть закрыт брандмауэром | {'да, подтверждено контрольной программой' if iso['effective'] else 'не подтверждено'} |")
@@ -394,6 +412,7 @@ def main() -> int:
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     report = Report("установщик" if args.installer else "портативный zip")
+    report.data["dev"] = bool(args.launch)
     env = dict(os.environ, QALQAN_NO_BROWSER="1")
     app_dir = args.app_dir.resolve() if args.app_dir else None
     proc = None
@@ -452,6 +471,7 @@ def main() -> int:
             rows = load_rows()
             for row in pick_rows(rows, args.quick):
                 ask_service(report, state["service_url"], row, args.answer_limit, args.allow_template)
+            compare_with_jury(report)
             check_page(report, state["page_url"], rows, args.quick)
             audit(report, pids, "после запросов")
             if WINDOWS:
