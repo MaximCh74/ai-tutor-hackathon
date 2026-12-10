@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -232,6 +233,34 @@ def lang_problem(text: str, language: str) -> str | None:
     return "казахские буквы в русском ответе" if looks_kazakh(text) else None
 
 
+_OWN_SCRIPTS = ("CYRILLIC", "LATIN", "GREEK")
+
+
+def script_problem(text: str) -> str | None:
+    """Буквы и цифры чужой письменности (арабская, иероглифы и т. п.) — в ответе школьнику им не место.
+
+    Свои — кириллица, латиница, греческий (формулы), плюс буквоподобные знаки формул: ℃, Å, µ, ℏ,
+    математические начертания, верхние и нижние индексы. Знаки операций и пунктуация не проверяются.
+    """
+    for ch in text:
+        cat = unicodedata.category(ch)
+        if cat == "Nd":
+            if not ch.isascii():
+                return f"цифра чужой письменности «{ch}»"
+            continue
+        if not cat.startswith("L"):
+            continue
+        code = ord(ch)
+        if ch.isascii() or 0x2100 <= code <= 0x214F or 0x1D400 <= code <= 0x1D7FF or 0x02B0 <= code <= 0x02FF:
+            continue
+        if ch in "µªº":
+            continue
+        name = unicodedata.name(ch, "")
+        if not any(s in name for s in _OWN_SCRIPTS):
+            return f"буква чужой письменности «{ch}» ({name.split(' ')[0].lower() or 'без имени'})"
+    return None
+
+
 # ---------------------------------------------------------------- формат
 
 @dataclass
@@ -376,7 +405,7 @@ def scrub(ans: Answer, row: dict, right: bool | None = None) -> Answer:
 
 
 def problems(ans: Answer | None, row: dict) -> list[str]:
-    """Список проблем ответа: формат, язык, утечка (утечка — только если ученик ошибся).
+    """Список проблем ответа: формат, язык, чужая письменность, утечка (утечка — только если ученик ошибся).
 
     «json» — ответ не разобран (в формате lines — не то число строк или обрыв по лимиту).
     """
@@ -386,6 +415,9 @@ def problems(ans: Answer | None, row: dict) -> list[str]:
     lp = lang_problem(ans.text(), row.get("language", "ru"))
     if lp:
         out.append("язык: " + lp)
+    sp = script_problem(ans.text())
+    if sp:
+        out.append("письменность: " + sp)
     lr = leak_problem(ans.text(), row)
     if lr:
         out.append("утечка: " + lr)

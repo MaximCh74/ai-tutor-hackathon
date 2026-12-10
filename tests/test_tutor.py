@@ -202,3 +202,17 @@ def test_llama_backend_marks_truncated_generation(monkeypatch):
     assert sent["path"] == "/completion" and sent["payload"]["stop"] == ["<|im_end|>"]
     monkeypatch.setattr(backend, "_post", lambda path, payload: Resp({"content": "текст", "stop_type": "eos"}))
     assert backend.generate(row("2/7")) == "текст" and backend.last_truncated is False
+
+
+def test_foreign_script_retries_then_falls_back(lines_tutor):
+    bad = dict(CLEAN, diagnosis=CLEAN["diagnosis"] + " خطأ")
+    lines_tutor.backend = Raw(as_lines(bad), as_lines(CLEAN))            # перегенерация чистая — берём её
+    ans, _ = lines_tutor.answer(row("2/7"))
+    assert lines_tutor.backend.calls == 2 and ans.to_dict() == CLEAN
+    assert lines_tutor.last_info["retry"] is True and lines_tutor.last_info["fallback"] is False
+    assert lines_tutor.last_info["problems"][0].startswith("письменность")
+
+    lines_tutor.backend = Raw(as_lines(bad))                             # и повтор с чужими буквами — шаблон
+    ans, _ = lines_tutor.answer(row("2/7"))
+    assert lines_tutor.last_info["fallback"] is True
+    assert ans.to_dict() == guard.fallback("ru", False).to_dict()

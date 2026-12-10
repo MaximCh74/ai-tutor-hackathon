@@ -1,7 +1,7 @@
 """Юнит-тесты строгой проверки утечек, языка и формата (app/guard.py)."""
 
 from app.guard import (Answer, lang_problem, leak_problem, leak_reason, parse, parse_json, parse_lines,
-                       parse_number, problems, scrub, student_right)
+                       parse_number, problems, script_problem, scrub, student_right)
 
 
 def leaks(text, correct, task=""):
@@ -79,6 +79,24 @@ def test_language():
     assert lang_problem("Ты неверно применил формулу.", "kk")
     assert lang_problem("Ты неверно применил формулу.", "ru") is None
     assert lang_problem("Сен формуланы қате қолдандың.", "ru")
+
+
+def test_foreign_script():
+    assert script_problem("Сен температураны кельвинге айналдырмадың: T = t(°C) + 273.") is None
+    assert script_problem("η = 1 − T₂/T₁, Δφ = π/2, λ·ν = c, xⁿ, aₙ, µ = 0,1; 25 ℃; 1 Å; ℏω") is None
+    assert script_problem("Ты перепутал sin α и cos α — посмотри на рисунок №2.") is None
+    assert "arabic" in script_problem("Сен формуланы қате қолдандың خطأ.")
+    assert script_problem("Найди 质量 вещества.") and script_problem("שלום, проверь знак.")
+    assert script_problem("Получится ٣ моль.")           # арабско-индийская цифра
+    assert script_problem("Раздели на ２.")               # полноширинная цифра
+
+
+def test_foreign_script_is_a_problem_of_the_answer():
+    row = {"language": "ru", "task": "Найди x.", "correct_answer": "7", "student_answer": "9"}
+    bad = Answer("Ты ошибся в знаке 错.", ["Перенеси слагаемое.", "Смени знак."], "Что меняется при переносе?")
+    assert [p.split(":")[0] for p in problems(bad, row)] == ["письменность"]
+    good = Answer("Ты ошибся в знаке.", ["Перенеси слагаемое.", "Смени знак."], "Что меняется при переносе?")
+    assert problems(good, row) == []
 
 
 # ---- формат

@@ -261,7 +261,7 @@ def hit_limit(body: dict) -> bool:
 def _severity(probs: list[str]) -> int:
     if "json" in probs:
         return 3
-    return 2 * any(p.startswith("язык") for p in probs) + any(p.startswith("утечка") for p in probs)
+    return 2 * any(p.startswith(("язык", "письменность")) for p in probs) + any(p.startswith("утечка") for p in probs)
 
 
 class Tutor:
@@ -314,7 +314,7 @@ class Tutor:
             if _severity(probs2) < _severity(probs):
                 ans, probs, raw = ans2, probs2, raw2
         used_fallback = False
-        if ans is None or any(p.startswith("язык") for p in probs):
+        if ans is None or any(p.startswith(("язык", "письменность")) for p in probs):
             ans, used_fallback = guard.fallback(row.get("language", "ru"), right), True
         elif probs:  # осталась утечка (бывает только при неверном ответе ученика)
             ans = guard.scrub(ans, row, right)
