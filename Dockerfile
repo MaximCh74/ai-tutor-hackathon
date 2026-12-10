@@ -18,10 +18,15 @@ COPY models/ models/
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
+# Релизная конфигурация: модель обучена с карточками справочника в промпте (CARDS=1) и отвечает
+# строками (ANSWER_FORMAT=lines), JSON собирает код сервиса. Значения должны совпадать с теми,
+# с которыми ноутбук Kaggle обучил models/model.gguf (train_config.json в выводе ноутбука).
 ENV TUTOR_BACKEND=llamacpp \
     MODEL_PATH=/srv/tutor/models/model.gguf \
     LLAMA_URL=http://127.0.0.1:8081 \
-    LLAMA_THREADS=4
+    LLAMA_THREADS=4 \
+    CARDS=1 \
+    ANSWER_FORMAT=lines
 
 EXPOSE 8000
 ENTRYPOINT ["/entrypoint.sh"]
