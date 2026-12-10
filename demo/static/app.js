@@ -178,6 +178,10 @@
     const line = $('model-line');
     line.textContent = up ? modelLine(s.tutor) : '';
     line.hidden = !line.textContent;
+    // базовая модель есть только на демо-машине; без неё (например, в Windows-версии) сравнения нет
+    const noBase = known && !(s.base && s.base.configured);
+    $('j-compare').closest('label').hidden = noBase;
+    if (noBase) $('j-compare').checked = false;
   }
 
   async function refreshStatus() {

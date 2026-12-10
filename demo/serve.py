@@ -7,6 +7,7 @@
 а адреса сервисов принимаются только локальные.
 
 Запуск: demo/run_mac.sh (MacBook) или demo/run_lenovo.sh (Docker). Вручную — demo/README.md.
+Windows-версия (demo/windows) поднимает эту же страницу внутри своей программы.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import csv
 import ipaddress
 import json
+import mimetypes
 import os
 import random
 import re
@@ -45,6 +47,12 @@ DEMO_DIR = Path(__file__).resolve().parent
 TASKS_CSV = Path(os.getenv("DEMO_TASKS_CSV", ROOT / "data" / "check.csv"))
 TIMEOUT_S = float(os.getenv("DEMO_TIMEOUT_S", "90"))
 PORT = int(os.getenv("DEMO_PORT", "8088"))
+
+# Windows берёт типы файлов из реестра, и на части компьютеров .js записан там как text/plain —
+# с заголовком nosniff браузер такой скрипт не выполнит. Задаём типы статики сами.
+for _ext, _type in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml"),
+                    (".woff", "font/woff"), (".html", "text/html")):
+    mimetypes.add_type(_type, _ext)
 
 SUBJECTS = ("math", "physics", "chemistry", "informatics")
 LANGS = ("ru", "kk")
@@ -214,6 +222,45 @@ _mem_at: dict[str, float] = {}
 _mem_busy: set[str] = set()
 
 
+def _rss_mb(pids: list[int]) -> int | None:
+    """Память процессов в МБ: ps на Linux и macOS, WinAPI на Windows (там ps нет)."""
+    if os.name != "nt":
+        res = subprocess.run(["ps", "-o", "rss=", "-p", ",".join(map(str, pids))],
+                             capture_output=True, timeout=5, check=True)
+        kb = sum(int(x) for x in res.stdout.decode("utf-8").split() if x.isdigit())
+        return round(kb / 1024) or None
+
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                    *[(name, ctypes.c_size_t) for name in (
+                        "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                        "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage",
+                        "PagefileUsage", "PeakPagefileUsage")]]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+    k32.K32GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    total = 0
+    for pid in pids:
+        handle = k32.OpenProcess(0x1000 | 0x0010, False, pid)  # QUERY_LIMITED_INFORMATION | VM_READ
+        if not handle:
+            continue
+        try:
+            counters = Counters()
+            counters.cb = ctypes.sizeof(counters)
+            if k32.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                total += counters.WorkingSetSize
+        finally:
+            k32.CloseHandle(handle)
+    return round(total / 2**20) or None
+
+
 def _measure_memory(backend: Backend) -> None:
     value: int | None = None
     try:
@@ -224,10 +271,7 @@ def _measure_memory(backend: Backend) -> None:
             if m and m.group(2).lower() in _UNIT_MB:
                 value = round(float(m.group(1)) * _UNIT_MB[m.group(2).lower()])
         elif backend.pids:
-            res = subprocess.run(["ps", "-o", "rss=", "-p", ",".join(map(str, backend.pids))],
-                                 capture_output=True, timeout=5, check=True)
-            kb = sum(int(x) for x in res.stdout.decode("utf-8").split() if x.isdigit())
-            value = round(kb / 1024) or None
+            value = _rss_mb(backend.pids)
     except (OSError, ValueError, subprocess.SubprocessError):
         value = None
     finally:

@@ -1,0 +1,154 @@
+name: Windows demo
+
+# Собирает и проверяет Windows-версию ИИ-репетитора (demo/windows): портативный zip и установщик.
+# Живёт только в ветке demo — релиз v1.1 и ветку main (то, что проверяет жюри) не затрагивает.
+# Тег windows-demo-v* после зелёной проверки публикует пре-релиз с обеими сборками.
+on:
+  push:
+    branches: [demo]
+    paths:
+      - demo/**
+      - app/**
+      - prompts/**
+      - data/cards/**
+      - data/train.csv
+      - data/check.csv
+      - Dockerfile
+      - docker/entrypoint.sh
+      - .github/workflows/windows-demo.yml
+    tags: ["windows-demo-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-demo-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  build:
+    name: Сборка и проверка
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: demo/windows/requirements-build.txt
+
+      - name: Зависимости сборки
+        run: python -m pip install --disable-pip-version-check -r demo/windows/requirements-build.txt
+
+      # llama.cpp (официальная сборка для Windows) и модель из релиза v1.1 скачиваются со сверкой SHA-256
+      - name: Сборка программы и zip
+        run: python demo/windows/build.py --fetch --out build/windows
+
+      # Как у учителя: распаковали архив в папку с русским названием и запустили exe.
+      # Выход в сеть программе закрыт брандмауэром; 4 запроса как у жюри, страница, память, закрытие окна.
+      - name: Проверка zip
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "Школа №5"
+          Expand-Archive -Path build/windows/QALQAN-Tutor-windows-x64.zip -DestinationPath $dest
+          python demo/windows/check_build.py --app-dir (Join-Path $dest "QALQAN Tutor") --out build/windows/check-zip --isolate
+
+      - name: Установщик
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          python demo/windows/build.py --installer --out build/windows
+
+      # Молчаливая установка без прав администратора, ярлыки, запуск, один запрос, удаление
+      - name: Проверка установщика
+        run: python demo/windows/check_build.py --installer build/windows/QALQAN-Tutor-windows-x64-setup.exe --out build/windows/check-setup --quick
+
+      - name: Итог проверки
+        if: always()
+        run: |
+          Get-ChildItem build/windows/check-*/report.md -ErrorAction SilentlyContinue | ForEach-Object {
+            Get-Content $_ -Encoding utf8 | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          }
+          if (Test-Path build/windows/sizes.json) { Get-Content build/windows/sizes.json }
+
+      - name: Журналы и отчёты проверки
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-check
+          path: |
+            build/windows/check-*/
+            build/windows/sizes.json
+            build/windows/dist/QALQAN Tutor/build-info.json
+          retention-days: 30
+
+      - name: Сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: |
+            build/windows/QALQAN-Tutor-windows-x64.zip
+            build/windows/QALQAN-Tutor-windows-x64-setup.exe
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: Пре-релиз
+    if: startsWith(github.ref, 'refs/tags/windows-demo-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-build
+          path: out
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-check
+          path: check
+
+      - name: Опубликовать пре-релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          {
+            cat demo/windows/RELEASE_NOTES.md
+            echo
+            echo "## Контрольные суммы (SHA-256)"
+            echo
+            echo '```'
+            (cd out && sha256sum QALQAN-Tutor-windows-x64.zip QALQAN-Tutor-windows-x64-setup.exe)
+            echo '```'
+            echo
+            cat check/check-zip/report.md
+            echo
+            cat check/check-setup/report.md
+          } > notes.md
+          title="QALQAN Tutor для Windows — демо (${TAG})"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              out/QALQAN-Tutor-windows-x64.zip out/QALQAN-Tutor-windows-x64-setup.exe
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+              --title "$title" --notes-file notes.md
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+              --title "$title" --notes-file notes.md \
+              out/QALQAN-Tutor-windows-x64.zip out/QALQAN-Tutor-windows-x64-setup.exe
+          fi
