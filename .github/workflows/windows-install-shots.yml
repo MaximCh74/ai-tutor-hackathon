@@ -1,10 +1,16 @@
 name: Windows install shots
 
 # Снимает сам процесс установки (мастер Inno Setup) из готового пре-релиза — для PDF-инструкции учителю.
-# Запускается вручную: gh workflow run "Windows install shots" -f tag=windows-demo-v2
-# Код сервиса, модель и релиз не трогает — только скачивает установщик и снимает его экраны.
+# Живёт только в ветке demo; снимает при изменении install_shots.py или этого файла (workflow_dispatch
+# недоступен, пока workflow не на default-ветке — main после релиза не трогаем).
+# Код сервиса, модель и релиз не трогает — только скачивает установщик из пре-релиза и снимает его экраны.
 
 on:
+  push:
+    branches: [demo]
+    paths:
+      - demo/windows/install_shots.py
+      - .github/workflows/windows-install-shots.yml
   workflow_dispatch:
     inputs:
       tag:
@@ -39,7 +45,7 @@ jobs:
       - name: Скачать установщик из пре-релиза
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || 'windows-demo-v2' }}
         run: gh release download "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "*setup.exe" --dir setup
 
       - name: Снять процесс установки
