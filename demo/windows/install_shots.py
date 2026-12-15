@@ -69,6 +69,38 @@ if ($view -ne $zero) {{
 """)
 
 
+def minimize_others() -> None:
+    """Свернуть все чужие видимые окна (на машине сборки всплывают системные окна и первый запуск Edge),
+    кроме окна мастера установки, — чтобы они не попадали в кадр."""
+    run_ps(r"""
+$code = @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class W {
+  public delegate bool Enum(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(Enum e, IntPtr p);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+}
+'@
+Add-Type $code
+$cb = [W+Enum]{ param($h, $p)
+  if ([W]::IsWindowVisible($h)) {
+    $t = New-Object Text.StringBuilder 256; [void][W]::GetWindowText($h, $t, 256); $title = $t.ToString()
+    $c = New-Object Text.StringBuilder 256; [void][W]::GetClassName($h, $c, 256); $cls = $c.ToString()
+    if ($title -and $cls -ne 'TWizardForm' -and $title -notlike '*QALQAN*' -and $title -notlike '*Установка*') {
+      [void][W]::ShowWindow($h, 6)
+    }
+  }
+  return $true
+}
+[void][W]::EnumWindows($cb, [IntPtr]::Zero)
+""")
+
+
 def grab(path: Path) -> bool:
     res = run_ps(f"""
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -133,6 +165,7 @@ def main() -> int:
 
     def shot_window(win, name: str, caption: str) -> None:
         """Снимок самого окна мастера: чужие окна рабочего стола в кадр не попадают."""
+        minimize_others()
         time.sleep(1.2)
         try:
             win.set_focus()
@@ -193,8 +226,12 @@ def main() -> int:
         click(wizard, FINISH)
         time.sleep(2.0)
 
-        # 5. Рабочий стол с появившимся ярлыком (здесь нужен весь экран)
+        # 5. Рабочий стол с появившимся ярлыком (здесь нужен весь экран).
+        # Edge на свежей машине сам открывает окно «первого запуска» — закрываем его, чтобы не мешало.
+        subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], capture_output=True)
+        time.sleep(1.0)
         desktop_icons(True)
+        minimize_others()
         run_ps("(New-Object -ComObject Shell.Application).MinimizeAll()")
         time.sleep(1.5)
         path = out / "5-ярлык.png"
