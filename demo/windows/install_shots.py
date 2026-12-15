@@ -100,8 +100,14 @@ def wizard_window(desk, timeout: float = 90):
     raise PWTimeout("окно мастера установки не появилось")
 
 
+# Тексты кнопок русского перевода Inno Setup содержат амперсанд-подчёркивание: «&Далее >», «&Установить»,
+# «&Завершить». pywinauto сверяет шаблон через re.match, поэтому обрамляем .*, иначе ведущий «&» не совпадёт.
+NEXT = r".*(Далее|Next).*"
+INSTALL = r".*(Установить|Install).*"
+FINISH = r".*(Завершить|Finish).*"
+
+
 def button(window, pattern: str):
-    """Кнопка мастера по тексту без учёта амперсанда-подчёркивания («&Далее >» → «Далее»)."""
     return window.child_window(title_re=pattern, class_name="TNewButton")
 
 
@@ -125,12 +131,23 @@ def main() -> int:
     shots: list[dict] = []
     info = {"setup": setup.name, "driven_by": "pywinauto", "lang": "russian", "shots": shots}
 
-    def shot(name: str, caption: str) -> None:
+    def shot_window(win, name: str, caption: str) -> None:
+        """Снимок самого окна мастера: чужие окна рабочего стола в кадр не попадают."""
         time.sleep(1.2)
+        try:
+            win.set_focus()
+        except Exception:  # noqa: BLE001 — окно и так на переднем плане
+            pass
+        time.sleep(0.4)
         path = out / f"{name}.png"
-        if grab(path):
-            shots.append({"name": name, "file": path.name, "caption": caption})
-            note(f"{name}: {caption}")
+        try:
+            win.capture_as_image().save(str(path))
+        except Exception as exc:  # noqa: BLE001 — запасной вариант: весь экран
+            note(f"{name}: снимок окна не вышел ({exc}), снимаю экран")
+            if not grab(path):
+                return
+        shots.append({"name": name, "file": path.name, "caption": caption})
+        note(f"{name}: {caption}")
 
     prepare_desktop()
     desk = Desktop(backend="win32")
@@ -141,46 +158,50 @@ def main() -> int:
     try:
         wizard = wizard_window(desk)
 
-        # 1. Приветствие
-        shot("1-приветствие", "Окно мастера установки: приветствие")
-        click(wizard, r"Далее|Next")
+        # 1. Первый экран мастера (выбор папки установки)
+        shot_window(wizard, "1-папка", "Начало установки: папка предложена, нажать «Далее»")
+        click(wizard, NEXT)
 
-        # Возможные промежуточные страницы (папка установки и т. п.) — идём, пока не дойдём до «Установить»
+        # Возможные промежуточные страницы — идём, пока не дойдём до «Установить»
         for _ in range(4):
-            if button(wizard, r"Установить|Install").exists():
+            if button(wizard, INSTALL).exists():
                 break
             try:
-                click(wizard, r"Далее|Next", timeout=8)
+                click(wizard, NEXT, timeout=8)
                 time.sleep(0.6)
             except Exception:  # noqa: BLE001
                 break
 
         # 2. Всё готово к установке
-        shot("2-готово", "Всё готово к установке — нажать «Установить»")
-        click(wizard, r"Установить|Install")
+        shot_window(wizard, "2-готово", "Всё готово к установке — нажать «Установить»")
+        click(wizard, INSTALL)
 
         # 3. Идёт установка (снимаем прогресс, пока не появилась кнопка «Завершить»)
         time.sleep(3.0)
-        if not button(wizard, r"Завершить|Finish").exists():
-            shot("3-установка", "Идёт установка файлов")
+        if not button(wizard, FINISH).exists():
+            shot_window(wizard, "3-установка", "Идёт установка файлов")
 
         # 4. Завершение — снимаем страницу с галкой «Запустить», потом галку снимаем, чтобы не запускать
-        button(wizard, r"Завершить|Finish").wait("visible enabled ready", timeout=180)
-        shot("4-завершение", "Установка завершена")
+        button(wizard, FINISH).wait("visible enabled ready", timeout=180)
+        shot_window(wizard, "4-завершение", "Установка завершена")
         for chk in wizard.children(class_name="TNewCheckBox"):
             try:
                 if chk.get_check_state():
                     chk.click()
             except Exception:  # noqa: BLE001
                 pass
-        click(wizard, r"Завершить|Finish")
+        click(wizard, FINISH)
         time.sleep(2.0)
 
-        # 5. Рабочий стол с появившимся ярлыком
+        # 5. Рабочий стол с появившимся ярлыком (здесь нужен весь экран)
         desktop_icons(True)
         run_ps("(New-Object -ComObject Shell.Application).MinimizeAll()")
         time.sleep(1.5)
-        shot("5-ярлык", "Ярлык «QALQAN Tutor» на рабочем столе")
+        path = out / "5-ярлык.png"
+        if grab(path):
+            shots.append({"name": "5-ярлык", "file": path.name,
+                          "caption": "Ярлык «QALQAN Tutor» на рабочем столе"})
+            note("5-ярлык: рабочий стол с ярлыком")
     finally:
         for name in (setup.with_suffix(".tmp").name, setup.name, "QALQAN Tutor.exe", "llama-server.exe"):
             subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True)
