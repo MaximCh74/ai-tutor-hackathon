@@ -87,22 +87,28 @@ $g.Dispose(); $bmp.Dispose()
 # ---------------------------------------------------------------------------------------------
 # Мастер установки
 
-def click(window, *titles, timeout: float = 60) -> str:
-    """Нажать кнопку мастера по её русскому тексту (несколько вариантов на выбор)."""
+def wizard_window(desk, timeout: float = 90):
+    """Окно мастера Inno Setup (TWizardForm) ищем глобально: установщик — отдельный 32-битный процесс."""
     from pywinauto.timings import TimeoutError as PWTimeout
 
     deadline = time.time() + timeout
     while time.time() < deadline:
-        for title in titles:
-            btn = window.child_window(title=title, class_name="TNewButton")
-            try:
-                if btn.exists() and btn.is_enabled() and btn.is_visible():
-                    btn.click()
-                    return title
-            except Exception:  # noqa: BLE001 — кнопка могла исчезнуть между проверкой и нажатием
-                pass
-        time.sleep(0.4)
-    raise PWTimeout(f"кнопка {titles} не нажалась за {timeout} с")
+        win = desk.window(class_name="TWizardForm")
+        if win.exists() and win.is_visible():
+            return win
+        time.sleep(0.5)
+    raise PWTimeout("окно мастера установки не появилось")
+
+
+def button(window, pattern: str):
+    """Кнопка мастера по тексту без учёта амперсанда-подчёркивания («&Далее >» → «Далее»)."""
+    return window.child_window(title_re=pattern, class_name="TNewButton")
+
+
+def click(window, pattern: str, timeout: float = 90) -> None:
+    btn = button(window, pattern)
+    btn.wait("visible enabled ready", timeout=timeout)
+    btn.click()  # BM_CLICK — без мыши, надёжнее на фоновой машине
 
 
 def main() -> int:
@@ -111,85 +117,75 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
-    from pywinauto import Application
-    from pywinauto.timings import TimeoutError as PWTimeout
+    from pywinauto import Desktop
 
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     setup = args.setup.resolve()
     shots: list[dict] = []
-    info = {"setup": setup.name, "driven_by": "pywinauto", "shots": shots}
+    info = {"setup": setup.name, "driven_by": "pywinauto", "lang": "russian", "shots": shots}
 
     def shot(name: str, caption: str) -> None:
-        time.sleep(1.0)
+        time.sleep(1.2)
         path = out / f"{name}.png"
         if grab(path):
             shots.append({"name": name, "file": path.name, "caption": caption})
             note(f"{name}: {caption}")
 
     prepare_desktop()
-    note(f"запускаю установщик: {setup}")
-    app = Application(backend="win32").start(f'"{setup}"', timeout=30)
+    desk = Desktop(backend="win32")
+    # /LANG=russian: мастер на русском без диалога выбора языка (на англоязычной машине иначе он был бы английским)
+    note(f"запускаю установщик: {setup} /LANG=russian")
+    proc = subprocess.Popen([str(setup), "/LANG=russian"])
 
     try:
-        # 1. Выбор языка установки — в списке выбираем русский
-        lang = app.window(title_re="Select Setup Language|Выбор языка.*")
-        lang.wait("visible ready", timeout=40)
-        try:
-            lang.child_window(class_name="TNewComboBox").select("Русский")
-        except Exception as exc:  # noqa: BLE001 — язык уже русский или список другой
-            note(f"язык выбран по умолчанию: {exc}")
-        shot("1-язык", "Выбор языка установки — выбран русский")
-        click(lang, "OK", "ОК")
+        wizard = wizard_window(desk)
 
-        wizard = app.window(class_name="TWizardForm")
-        wizard.wait("visible ready", timeout=40)
+        # 1. Приветствие
+        shot("1-приветствие", "Окно мастера установки: приветствие")
+        click(wizard, r"Далее|Next")
 
-        # 2. Приветствие
-        shot("2-приветствие", "Окно мастера установки: приветствие")
-        click(wizard, "&Далее >", "Далее >", "&Next >", "Next >")
-
-        # Возможные промежуточные страницы (папка установки и т. п.) — проходим, пока не дойдём до «Установить»
+        # Возможные промежуточные страницы (папка установки и т. п.) — идём, пока не дойдём до «Установить»
         for _ in range(4):
-            if wizard.child_window(title_re="&?Установить", class_name="TNewButton").exists():
+            if button(wizard, r"Установить|Install").exists():
                 break
             try:
-                click(wizard, "&Далее >", "Далее >", "&Next >", "Next >", timeout=8)
+                click(wizard, r"Далее|Next", timeout=8)
                 time.sleep(0.6)
-            except PWTimeout:
+            except Exception:  # noqa: BLE001
                 break
 
-        # 3. Всё готово к установке
-        shot("3-готово", "Всё готово к установке — нажать «Установить»")
-        click(wizard, "&Установить", "Установить", "&Install", "Install")
+        # 2. Всё готово к установке
+        shot("2-готово", "Всё готово к установке — нажать «Установить»")
+        click(wizard, r"Установить|Install")
 
-        # 4. Идёт установка (снимаем прогресс, пока не появилась кнопка «Завершить»)
+        # 3. Идёт установка (снимаем прогресс, пока не появилась кнопка «Завершить»)
         time.sleep(3.0)
-        if not wizard.child_window(title_re="Завершить|Finish", class_name="TNewButton").exists():
-            shot("4-установка", "Идёт установка файлов")
+        if not button(wizard, r"Завершить|Finish").exists():
+            shot("3-установка", "Идёт установка файлов")
 
-        # 5. Завершение — снимаем страницу с галкой «Запустить», потом галку снимаем, чтобы не запускать
-        finish = wizard.child_window(title_re="&?Завершить|&?Finish", class_name="TNewButton")
-        finish.wait("visible enabled ready", timeout=180)
-        shot("5-завершение", "Установка завершена")
+        # 4. Завершение — снимаем страницу с галкой «Запустить», потом галку снимаем, чтобы не запускать
+        button(wizard, r"Завершить|Finish").wait("visible enabled ready", timeout=180)
+        shot("4-завершение", "Установка завершена")
         for chk in wizard.children(class_name="TNewCheckBox"):
             try:
                 if chk.get_check_state():
-                    chk.uncheck_by_click()
+                    chk.click()
             except Exception:  # noqa: BLE001
                 pass
-        click(wizard, "&Завершить", "Завершить", "&Finish", "Finish")
+        click(wizard, r"Завершить|Finish")
         time.sleep(2.0)
 
-        # 6. Рабочий стол с появившимся ярлыком
+        # 5. Рабочий стол с появившимся ярлыком
         desktop_icons(True)
         run_ps("(New-Object -ComObject Shell.Application).MinimizeAll()")
         time.sleep(1.5)
-        shot("6-ярлык", "Ярлык «QALQAN Tutor» на рабочем столе")
+        shot("5-ярлык", "Ярлык «QALQAN Tutor» на рабочем столе")
     finally:
+        for name in (setup.with_suffix(".tmp").name, setup.name, "QALQAN Tutor.exe", "llama-server.exe"):
+            subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True)
         try:
-            if app.is_process_running():
-                app.kill(soft=False)
+            proc.kill()
         except Exception:  # noqa: BLE001
             pass
         (out / "info.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
