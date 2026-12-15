@@ -1,0 +1,57 @@
+name: Windows install shots
+
+# Снимает сам процесс установки (мастер Inno Setup) из готового пре-релиза — для PDF-инструкции учителю.
+# Запускается вручную: gh workflow run "Windows install shots" -f tag=windows-demo-v2
+# Код сервиса, модель и релиз не трогает — только скачивает установщик и снимает его экраны.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Тег пре-релиза с установщиком
+        default: windows-demo-v2
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  shots:
+    name: Снимки установки
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: pywinauto
+        run: python -m pip install --disable-pip-version-check pywinauto==0.6.9 pillow
+
+      - name: Скачать установщик из пре-релиза
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release download "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "*setup.exe" --dir setup
+
+      - name: Снять процесс установки
+        run: |
+          $exe = (Get-ChildItem setup\*setup.exe)[0].FullName
+          python demo/windows/install_shots.py --setup "$exe" --out build/shots
+
+      - name: Снимки
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-install-shots
+          path: build/shots/
+          if-no-files-found: ignore
+          retention-days: 30
